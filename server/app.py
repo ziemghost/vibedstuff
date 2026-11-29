@@ -12,6 +12,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+import pm
+
 DB_PATH = os.environ.get("SMOLBACK_DB", "/opt/smolback/data/smol.db")
 ALLOWED_ORIGINS = [
     o.strip()
@@ -65,6 +67,7 @@ def init_db():
         ")"
     )
     con.commit()
+    pm.init(con)
     con.close()
 
 
@@ -86,6 +89,10 @@ def enforce_origin(request: Request):
     origin = request.headers.get("origin")
     if origin is not None and origin not in ALLOWED_ORIGINS:
         raise HTTPException(status_code=403, detail="origin not allowed")
+
+
+pm.connect, pm.lock, pm.enforce_origin = connect, _lock, enforce_origin
+app.include_router(pm.router)
 
 
 def valid_name(name: str):

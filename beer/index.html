@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#16120c" />
+  <meta name="robots" content="noindex" />
+  <title>Beer Market</title>
+  <style>
+    :root {
+      --bg: #16120c; --card: #221b12; --card2: #2b2217; --line: #3a2e1f;
+      --text: #f6ecd9; --muted: #b3a28a; --amber: #f2a93b; --foam: #fff6e3;
+      --yes: #4fc27a; --no: #e86a5a; --na: #8e8a83;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; background: var(--bg); color: var(--text);
+      font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    body { padding: env(safe-area-inset-top) 0 calc(76px + env(safe-area-inset-bottom)); }
+    button, input, textarea, select { font: inherit; color: inherit; }
+    button { cursor: pointer; border: 0; border-radius: 12px; padding: 12px 14px; background: var(--card2); }
+    button:disabled { opacity: .45; cursor: default; }
+    .wrap { max-width: 560px; margin: 0 auto; padding: 0 16px; }
+    header { position: sticky; top: 0; z-index: 5; background: linear-gradient(var(--bg) 80%, transparent);
+      padding: 14px 0 10px; }
+    header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    h1 { font-size: 20px; margin: 0; letter-spacing: -.01em; }
+    .bal { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px;
+      font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .hi { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px;
+      margin: 10px 0; }
+    .mk { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; cursor: pointer; }
+    .q { font-weight: 600; font-size: 16px; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .pct { font-size: 26px; font-weight: 750; font-variant-numeric: tabular-nums; text-align: right; line-height: 1; }
+    .pct small { display: block; font-size: 11px; font-weight: 500; color: var(--muted); margin-top: 3px; }
+    .bar { height: 6px; border-radius: 3px; background: var(--no); overflow: hidden; margin-top: 10px; grid-column: 1 / -1; }
+    .bar > i { display: block; height: 100%; background: var(--yes); }
+    .tag { display: inline-block; font-size: 12px; font-weight: 650; padding: 2px 8px; border-radius: 999px; margin-left: 6px; vertical-align: 2px; }
+    .tag.YES { background: color-mix(in srgb, var(--yes) 25%, transparent); color: var(--yes); }
+    .tag.NO { background: color-mix(in srgb, var(--no) 25%, transparent); color: var(--no); }
+    .tag.NA { background: color-mix(in srgb, var(--na) 30%, transparent); color: var(--text); }
+    .tag.closed { background: var(--card2); color: var(--muted); }
+    .mine { font-size: 13px; color: var(--amber); margin-top: 6px; }
+    .detail { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
+    .detail p { margin: 0 0 10px; white-space: pre-wrap; color: var(--muted); font-size: 14px; }
+    svg.spark { width: 100%; height: 70px; display: block; margin: 4px 0 10px; }
+    .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .seg3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+    .seg button.on.YES, .seg3 button.on.YES { background: var(--yes); color: #08130c; font-weight: 700; }
+    .seg button.on.NO, .seg3 button.on.NO { background: var(--no); color: #1a0806; font-weight: 700; }
+    .seg3 button.on.NA { background: var(--na); color: #111; font-weight: 700; }
+    .row { display: flex; align-items: center; gap: 10px; margin: 12px 0; }
+    input[type=range] { flex: 1; accent-color: var(--amber); }
+    input[type=number], input[type=text], input[type=datetime-local], textarea {
+      width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+    input[type=number] { width: 92px; text-align: right; }
+    textarea { min-height: 70px; resize: vertical; }
+    .preview { font-size: 14px; color: var(--muted); min-height: 40px; }
+    .preview b { color: var(--text); }
+    .go { width: 100%; background: var(--amber); color: #1d1405; font-weight: 750; padding: 14px; margin-top: 4px; }
+    .ghost { background: transparent; border: 1px solid var(--line); }
+    .lbl { font-size: 13px; color: var(--muted); margin: 14px 0 6px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+    .holders { font-size: 13px; color: var(--muted); }
+    .admin { border: 1px dashed var(--amber); border-radius: 12px; padding: 10px; margin-top: 14px; }
+    .people .p { display: grid; grid-template-columns: 28px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .people .p:last-child { border: 0; }
+    .rank { color: var(--muted); font-weight: 700; text-align: center; }
+    .num { font-variant-numeric: tabular-nums; font-weight: 650; text-align: right; }
+    .num small { display: block; color: var(--muted); font-weight: 400; font-size: 12px; }
+    nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: color-mix(in srgb, var(--bg) 92%, transparent);
+      backdrop-filter: blur(10px); border-top: 1px solid var(--line); padding: 8px 0 calc(8px + env(safe-area-inset-bottom)); }
+    nav .wrap { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+    nav button { background: transparent; color: var(--muted); font-weight: 600; padding: 10px 4px; }
+    nav button.on { color: var(--amber); background: var(--card); }
+    .empty { text-align: center; color: var(--muted); padding: 40px 10px; }
+    .toast { position: fixed; left: 50%; bottom: calc(86px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+      background: var(--foam); color: #1d1405; padding: 10px 16px; border-radius: 12px; font-weight: 600;
+      box-shadow: 0 6px 24px #0008; z-index: 9; max-width: calc(100% - 32px); opacity: 0; transition: opacity .2s; pointer-events: none; }
+    .toast.show { opacity: 1; }
+    .toggle { color: var(--muted); font-size: 14px; background: transparent; padding: 8px 0; }
+    .gate { text-align: center; padding: 80px 20px; }
+    .gate .big { font-size: 64px; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <div class="toast" id="toast"></div>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
