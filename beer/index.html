@@ -52,7 +52,7 @@
     .seg3 button.on.NA { background: var(--na); color: #111; font-weight: 700; }
     .row { display: flex; align-items: center; gap: 10px; margin: 12px 0; }
     input[type=range] { flex: 1; accent-color: var(--amber); }
-    input[type=number], input[type=text], input[type=datetime-local], textarea {
+    input[type=number], input[type=text], input[type=datetime-local], input[type=date], select, textarea {
       width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
     input[type=number] { width: 92px; text-align: right; }
     textarea { min-height: 70px; resize: vertical; }
@@ -79,6 +79,29 @@
       box-shadow: 0 6px 24px #0008; z-index: 9; max-width: calc(100% - 32px); opacity: 0; transition: opacity .2s; pointer-events: none; }
     .toast.show { opacity: 1; }
     .toggle { color: var(--muted); font-size: 14px; background: transparent; padding: 8px 0; }
+    .opts { margin-top: 10px; display: grid; gap: 6px; }
+    .opt { display: grid; grid-template-columns: 10px 1fr auto; gap: 4px 8px; align-items: center; font-size: 14px; }
+    .opt .ob { grid-column: 2 / -1; height: 4px; border-radius: 2px; background: var(--card2); overflow: hidden; }
+    .opt .ob > i { display: block; height: 100%; }
+    .op { font-variant-numeric: tabular-nums; font-weight: 650; margin-left: auto; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+    .picks { display: grid; gap: 8px; }
+    .picks button.pick { display: flex; align-items: center; gap: 10px; text-align: left; border: 1px solid transparent; }
+    .picks button.pick.on { border-color: var(--c); background: color-mix(in srgb, var(--c) 22%, var(--card2)); font-weight: 700; }
+    .chip { padding: 10px 14px; font-weight: 650; }
+    .chip.on { background: var(--amber); color: #1d1405; }
+    .neg { color: var(--no); }
+    .kinds { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+    .kinds button { padding: 10px 6px; font-size: 14px; }
+    .kinds button.on { background: var(--amber); color: #1d1405; font-weight: 700; }
+    .histo { display: flex; align-items: flex-end; gap: 3px; height: 44px; margin-top: 10px; }
+    .histo > i { flex: 1; border-radius: 3px 3px 0 0; min-height: 3px; }
+    .hlab { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .pct.est { font-size: 20px; }
+    .stats { font-size: 13px; color: var(--muted); margin-top: 6px; text-align: center; }
+    .stats b { color: var(--text); }
+    .go.ghost { color: var(--text); }
+    .bal.neg { color: var(--no); }
     .gate { text-align: center; padding: 80px 20px; }
     .gate .big { font-size: 64px; }
   </style>

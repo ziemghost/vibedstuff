@@ -4,6 +4,7 @@
   sudo -u smolback /opt/smolback/venv/bin/python /opt/smolback/pm_admin.py links
   sudo -u smolback /opt/smolback/venv/bin/python /opt/smolback/pm_admin.py rekey NAME
   sudo -u smolback /opt/smolback/venv/bin/python /opt/smolback/pm_admin.py grant NAME BEERS
+  sudo -u smolback /opt/smolback/venv/bin/python /opt/smolback/pm_admin.py setall BEERS
 """
 import os, sqlite3, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -16,6 +17,8 @@ cmd, *args = sys.argv[1:] or ["links"]
 if cmd == "add":
     con.execute("INSERT INTO pm_users(name, key, is_admin, balance) VALUES(?,?,?,?)",
                 (args[0], pm.new_key(), int("--admin" in args), pm.START_BALANCE))
+elif cmd == "setall":
+    con.execute("UPDATE pm_users SET balance=?", (float(args[0]),))
 elif cmd == "rekey":
     con.execute("UPDATE pm_users SET key=? WHERE name=?", (pm.new_key(), args[0]))
 elif cmd == "grant":

@@ -1,7 +1,11 @@
 """Beer market: a tiny prediction market for ~5 friends, beers as tokens.
 
 - Each friend has a secret personal link (?k=<key>); the key is the login.
-- Anyone can create a yes/no market. Only the admin (Matti) resolves.
+- Anyone can create a market: yes/no, multiple choice (2-10 options), or an
+  amount / date (a number or date range split into brackets; resolved by
+  entering the actual number or date).
+  Only the admin (Matti) resolves.
+- Everyone starts at 0 beers and may go up to DEBT_LIMIT beers into debt.
 - Prices come from an LMSR market maker (liquidity b), so there is always
   someone to trade with. A winning share pays 1 beer.
 - "Suggest resolution" sends the admin a Telegram message.
@@ -20,9 +24,11 @@ import urllib.request
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
-START_BALANCE = 10.0  # beers each friend starts with
-LIQUIDITY_B = 5.0     # LMSR b; house can lose at most b*ln2 ≈ 3.5 beers per market
+START_BALANCE = 0.0   # everyone starts at zero beers ...
+DEBT_LIMIT = 10.0     # ... and may go this far into debt (Matti: "up to 10 beers")
+LIQUIDITY_B = 5.0     # LMSR b; house can lose at most b*ln(N) beers per market
 MAX_TRADE = 1000.0
+MAX_OPTIONS = 10
 
 TG_TOKEN = os.environ.get("PM_TG_TOKEN", "")
 TG_CHAT = os.environ.get("PM_TG_CHAT", "")
@@ -36,6 +42,9 @@ lock = None
 enforce_origin = None
 
 
+# Markets have N outcomes (yes/no is just ["Yes", "No"]). Per-outcome vectors are
+# stored as JSON lists: pm_markets.q (LMSR quantities), pm_positions.shares.
+# outcome = winning index as text, or 'NA' (cancelled, everyone refunded).
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS pm_users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -51,10 +60,14 @@ CREATE TABLE IF NOT EXISTS pm_markets (
   details TEXT NOT NULL DEFAULT '',
   creator_id INTEGER NOT NULL REFERENCES pm_users(id),
   b REAL NOT NULL,
-  q_yes REAL NOT NULL DEFAULT 0,
-  q_no REAL NOT NULL DEFAULT 0,
+  kind TEXT NOT NULL DEFAULT 'choice',       -- choice (yes/no or options) | amount | date
+  outcomes TEXT NOT NULL,                    -- JSON list of option labels
+  cuts TEXT,                                 -- amount/date: JSON bracket boundaries (date: epoch ms, UTC midnight)
+  unit TEXT NOT NULL DEFAULT '',             -- amount: e.g. "min"
+  value REAL,                                -- amount/date: the actual number / epoch ms it resolved at
+  q TEXT NOT NULL,                           -- JSON list of LMSR quantities
   status TEXT NOT NULL DEFAULT 'open',      -- open | resolved
-  outcome TEXT,                              -- YES | NO | NA
+  outcome TEXT,                              -- winning index ('0', '1', ...) | 'NA'
   closes_at INTEGER,                         -- epoch ms, optional (trading stops)
   created_at INTEGER NOT NULL,
   resolved_at INTEGER
@@ -62,8 +75,7 @@ CREATE TABLE IF NOT EXISTS pm_markets (
 CREATE TABLE IF NOT EXISTS pm_positions (
   user_id INTEGER NOT NULL REFERENCES pm_users(id),
   market_id INTEGER NOT NULL REFERENCES pm_markets(id),
-  yes REAL NOT NULL DEFAULT 0,
-  no REAL NOT NULL DEFAULT 0,
+  shares TEXT NOT NULL,                      -- JSON list, one entry per outcome
   spent REAL NOT NULL DEFAULT 0,             -- net beers put in (for NA refunds)
   PRIMARY KEY (user_id, market_id)
 );
@@ -71,10 +83,10 @@ CREATE TABLE IF NOT EXISTS pm_trades (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   market_id INTEGER NOT NULL,
   user_id INTEGER NOT NULL,
-  side TEXT NOT NULL,       -- YES | NO
+  idx INTEGER NOT NULL,     -- outcome index traded
   shares REAL NOT NULL,     -- + bought, - sold
   cost REAL NOT NULL,       -- + paid, - received
-  p_yes_after REAL NOT NULL,
+  probs_after TEXT NOT NULL,
   ts INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS pm_suggestions (
@@ -89,7 +101,20 @@ CREATE TABLE IF NOT EXISTS pm_suggestions (
 
 
 def init(con):
+    # One-time migration from the first yes/no-only schema (2026-11-29). That
+    # version never held a market, so its market tables are simply rebuilt.
+    cols = [r[1] for r in con.execute("PRAGMA table_info(pm_markets)")]
+    if "q_yes" in cols:
+        if con.execute("SELECT COUNT(*) FROM pm_markets").fetchone()[0]:
+            raise RuntimeError("old pm_markets has data; migrate by hand")
+        con.executescript("DROP TABLE pm_suggestions; DROP TABLE pm_trades;"
+                          " DROP TABLE pm_positions; DROP TABLE pm_markets;")
     con.executescript(SCHEMA)
+    cols = [r[1] for r in con.execute("PRAGMA table_info(pm_markets)")]
+    for col, decl in [("kind", "TEXT NOT NULL DEFAULT 'choice'"), ("cuts", "TEXT"),
+                      ("unit", "TEXT NOT NULL DEFAULT ''"), ("value", "REAL")]:
+        if col not in cols:
+            con.execute(f"ALTER TABLE pm_markets ADD COLUMN {col} {decl}")
     con.commit()
 
 
@@ -99,21 +124,29 @@ def now_ms():
 
 # ── LMSR maths ────────────────────────────────────────────────────────────
 
-def cost(qy, qn, b):
-    m = max(qy, qn)
-    return m + b * math.log(math.exp((qy - m) / b) + math.exp((qn - m) / b))
+def lse(xs, b):
+    """b * ln(sum(exp(x/b)))"""
+    m = max(xs)
+    return m + b * math.log(sum(math.exp((x - m) / b) for x in xs))
 
 
-def p_yes(qy, qn, b):
-    return 1.0 / (1.0 + math.exp((qn - qy) / b))
+def cost(q, b):
+    return lse(q, b)
 
 
-def shares_for_spend(q_side, q_other, b, spend):
-    """Shares of `side` that `spend` beers buys."""
-    c = cost(q_side, q_other, b) + spend
-    # e^{c/b} = e^{q'/b} + e^{qo/b}  →  q' = c + b*ln(1 - e^{(qo-c)/b})
-    new_q = c + b * math.log(1.0 - math.exp((q_other - c) / b))
-    return new_q - q_side
+def probs(q, b):
+    m = max(q)
+    e = [math.exp((x - m) / b) for x in q]
+    s = sum(e)
+    return [x / s for x in e]
+
+
+def shares_for_spend(q, i, b, spend):
+    """Shares of outcome i that `spend` beers buys."""
+    c = cost(q, b) + spend
+    others = lse([x for j, x in enumerate(q) if j != i], b)
+    # e^{c/b} = e^{q_i'/b} + Σ_{j≠i} e^{q_j/b}  →  q_i' = c + b·ln(1 − e^{(others−c)/b})
+    return c + b * math.log(1.0 - math.exp((others - c) / b)) - q[i]
 
 
 # ── helpers ───────────────────────────────────────────────────────────────
@@ -131,45 +164,129 @@ def user_by_key(con, key):
 
 def market_row(con, mid):
     r = con.execute(
-        "SELECT id, question, details, creator_id, b, q_yes, q_no, status, outcome,"
-        " closes_at, created_at, resolved_at FROM pm_markets WHERE id = ?",
+        "SELECT id, question, details, creator_id, b, outcomes, q, status, outcome,"
+        " closes_at, created_at, resolved_at, kind, cuts, unit, value FROM pm_markets WHERE id = ?",
         (mid,),
     ).fetchone()
     if not r:
         raise HTTPException(404, "no such market")
-    keys = ["id", "question", "details", "creator_id", "b", "q_yes", "q_no",
-            "status", "outcome", "closes_at", "created_at", "resolved_at"]
-    return dict(zip(keys, r))
+    keys = ["id", "question", "details", "creator_id", "b", "outcomes", "q",
+            "status", "outcome", "closes_at", "created_at", "resolved_at",
+            "kind", "cuts", "unit", "value"]
+    m = dict(zip(keys, r))
+    m["outcomes"] = json.loads(m["outcomes"])
+    m["cuts"] = json.loads(m["cuts"]) if m["cuts"] else None
+    m["q"] = json.loads(m["q"])
+    return m
+
+
+def position(con, uid, m):
+    r = con.execute(
+        "SELECT shares, spent FROM pm_positions WHERE user_id=? AND market_id=?", (uid, m["id"])
+    ).fetchone()
+    return (json.loads(r[0]), r[1]) if r else ([0.0] * len(m["outcomes"]), 0.0)
+
+
+def fmt_num(x):
+    return f"{x:g}" if abs(x) >= 1000 or x == int(x) else f"{x:.2f}".rstrip("0").rstrip(".")
+
+
+def amount_brackets(lo, hi, n):
+    """n equal brackets over [lo, hi]; the first and last are open-ended.
+    Returns (cuts, labels): cuts are the n-1 inner boundaries."""
+    step = (hi - lo) / n
+    cuts = [lo + step * k for k in range(1, n)]
+    if all(abs(c - round(c)) < 1e-9 for c in cuts):
+        cuts = [float(round(c)) for c in cuts]
+    else:
+        cuts = [round(c, 2) for c in cuts]
+    labels = [f"under {fmt_num(cuts[0])}"]
+    labels += [f"{fmt_num(a)}–{fmt_num(b)}" for a, b in zip(cuts, cuts[1:])]
+    labels.append(f"{fmt_num(cuts[-1])}+")
+    return cuts, labels
+
+
+DAY_MS = 86_400_000
+
+
+def date_brackets(lo_ms, hi_ms, n):
+    """n brackets over [lo, hi] in whole days (UTC); first/last open-ended.
+    Labels are inclusive day ranges: 'before 5 Dec', '5–11 Dec', '19 Dec or later'."""
+    lo_d, hi_d = lo_ms // DAY_MS, hi_ms // DAY_MS
+    span = hi_d - lo_d
+    if span < n:
+        raise HTTPException(400, f"pick a range of at least {n} days or fewer brackets")
+    cuts_d = sorted({lo_d + round(span * k / n) for k in range(1, n)})
+    day = lambda d: time.strftime("%-d %b", time.gmtime(d * 86400))
+    labels = [f"before {day(cuts_d[0])}"]
+    for a, b in zip(cuts_d, cuts_d[1:]):
+        labels.append(day(a) if b - a == 1 else f"{day(a)} – {day(b - 1)}")
+    labels.append(f"{day(cuts_d[-1])} or later")
+    return [float(d * DAY_MS) for d in cuts_d], labels
+
+
+def bracket_of(cuts, v):
+    """Index of the bracket holding v (a value equal to a cut goes up)."""
+    return sum(1 for c in cuts if v >= c)
+
+
+def outcome_label(m, o):
+    return "N/A (cancel, refund everyone)" if o == "NA" else m["outcomes"][int(o)]
+
+
+def resolve_target(m, outcome, value):
+    """amount markets resolve by a number; choice markets by index/NA."""
+    if m["kind"] in ("amount", "date") and outcome != "NA":
+        if value is None or not math.isfinite(value):
+            raise HTTPException(400, "give the actual number")
+        return str(bracket_of(m["cuts"], value)), value
+    return parse_outcome(m, outcome), None
+
+
+def parse_outcome(m, o, allow_na=True):
+    if o == "NA" and allow_na:
+        return "NA"
+    try:
+        i = int(o)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "bad outcome")
+    if not 0 <= i < len(m["outcomes"]):
+        raise HTTPException(400, "bad outcome")
+    return str(i)
 
 
 def market_view(con, m, uid, names):
-    pos = con.execute(
-        "SELECT yes, no, spent FROM pm_positions WHERE user_id=? AND market_id=?",
-        (uid, m["id"]),
-    ).fetchone() or (0.0, 0.0, 0.0)
-    holders = con.execute(
-        "SELECT user_id, yes, no FROM pm_positions WHERE market_id=? AND (yes>1e-9 OR no>1e-9)",
-        (m["id"],),
-    ).fetchall()
-    hist = con.execute(
-        "SELECT ts, p_yes_after FROM pm_trades WHERE market_id=? ORDER BY id", (m["id"],)
-    ).fetchall()
+    mine, spent = position(con, uid, m)
+    holders = []
+    for h_uid, sh in con.execute(
+        "SELECT user_id, shares FROM pm_positions WHERE market_id=?", (m["id"],)
+    ):
+        sh = json.loads(sh)
+        if any(x > 1e-9 for x in sh):
+            holders.append({"name": names.get(h_uid, "?"), "shares": sh})
+    n = len(m["outcomes"])
+    hist = [[m["created_at"], [1.0 / n] * n]] + [
+        [t, json.loads(p)] for t, p in con.execute(
+            "SELECT ts, probs_after FROM pm_trades WHERE market_id=? ORDER BY id", (m["id"],))
+    ]
     return {
         "id": m["id"],
         "question": m["question"],
         "details": m["details"],
         "creator": names.get(m["creator_id"], "?"),
-        "p_yes": p_yes(m["q_yes"], m["q_no"], m["b"]),
-        "q_yes": m["q_yes"], "q_no": m["q_no"], "b": m["b"],
+        "kind": m["kind"], "cuts": m["cuts"], "unit": m["unit"], "value": m["value"],
+        "outcomes": m["outcomes"],
+        "probs": probs(m["q"], m["b"]),
+        "q": m["q"], "b": m["b"],
         "status": m["status"],
         "outcome": m["outcome"],
         "closes_at": m["closes_at"],
         "created_at": m["created_at"],
         "resolved_at": m["resolved_at"],
         "trading_open": m["status"] == "open" and not (m["closes_at"] and now_ms() > m["closes_at"]),
-        "mine": {"yes": pos[0], "no": pos[1], "spent": pos[2]},
-        "holders": [{"name": names.get(h[0], "?"), "yes": h[1], "no": h[2]} for h in holders],
-        "history": [[m["created_at"], 0.5]] + [[t, p] for t, p in hist],
+        "mine": {"shares": mine, "spent": spent},
+        "holders": holders,
+        "history": hist,
     }
 
 
@@ -227,23 +344,27 @@ def state(request: Request, x_pm_key: str = Header(None)):
         me = user_by_key(con, x_pm_key)
         users = con.execute("SELECT id, name, balance FROM pm_users ORDER BY name").fetchall()
         names = {u[0]: u[1] for u in users}
-        # Net worth = balance + open positions valued at current price.
+        traders = {r[0] for r in con.execute("SELECT DISTINCT user_id FROM pm_trades")}
+        # Net worth = balance + open positions valued at current prices.
         worth = {u[0]: u[2] for u in users}
         ms = [market_row(con, r[0]) for r in con.execute(
             "SELECT id FROM pm_markets ORDER BY status='resolved', id DESC").fetchall()]
         for m in ms:
             if m["status"] != "open":
                 continue
-            p = p_yes(m["q_yes"], m["q_no"], m["b"])
-            for uid, y, n in con.execute(
-                "SELECT user_id, yes, no FROM pm_positions WHERE market_id=?", (m["id"],)
+            p = probs(m["q"], m["b"])
+            for uid, sh in con.execute(
+                "SELECT user_id, shares FROM pm_positions WHERE market_id=?", (m["id"],)
             ):
-                worth[uid] = worth.get(uid, 0) + y * p + n * (1 - p)
+                worth[uid] = worth.get(uid, 0) + sum(s * pi for s, pi in zip(json.loads(sh), p))
         return {
             "me": me,
-            "people": [{"name": u[1], "balance": u[2], "worth": worth[u[0]]} for u in users],
+            # Leaderboard only lists people who have placed at least one bet.
+            "people": [{"name": u[1], "balance": u[2], "worth": worth[u[0]]} for u in users
+                       if u[0] in traders],
             "markets": [market_view(con, m, me["id"], names) for m in ms],
             "start_balance": START_BALANCE,
+            "debt_limit": DEBT_LIMIT,
         }
 
     return read(go)
@@ -252,12 +373,38 @@ def state(request: Request, x_pm_key: str = Header(None)):
 class NewMarket(BaseModel):
     question: str = Field(min_length=3, max_length=200)
     details: str = Field(default="", max_length=2000)
+    options: list[str] = Field(default_factory=list, max_length=MAX_OPTIONS)  # empty = yes/no
+    kind: str = Field(default="choice", pattern="^(choice|amount|date)$")
+    lo: float | None = None          # amount: range start (date: epoch ms)
+    hi: float | None = None          # amount: range end (date: epoch ms)
+    brackets: int = Field(default=5, ge=2, le=MAX_OPTIONS)
+    unit: str = Field(default="", max_length=20)
     closes_at: int | None = None
 
 
 @router.post("/markets")
 def create_market(body: NewMarket, request: Request, x_pm_key: str = Header(None)):
     enforce_origin(request)
+    cuts = None
+    if body.kind in ("amount", "date"):
+        if body.lo is None or body.hi is None or not (math.isfinite(body.lo) and math.isfinite(body.hi)):
+            raise HTTPException(400, "give a range")
+        if body.hi <= body.lo:
+            raise HTTPException(400, "range end must be above the start")
+        if body.kind == "date":
+            cuts, opts = date_brackets(int(body.lo), int(body.hi), body.brackets)
+        else:
+            cuts, opts = amount_brackets(body.lo, body.hi, body.brackets)
+    else:
+        opts = [o.strip() for o in body.options if o.strip()]
+        if not opts:
+            opts = ["Yes", "No"]
+    if len(opts) < 2:
+        raise HTTPException(400, "need at least 2 options")
+    if any(len(o) > 60 for o in opts):
+        raise HTTPException(400, "options are max 60 characters")
+    if len({o.lower() for o in opts}) != len(opts):
+        raise HTTPException(400, "options must be different")
 
     def go(con):
         me = user_by_key(con, x_pm_key)
@@ -266,20 +413,28 @@ def create_market(body: NewMarket, request: Request, x_pm_key: str = Header(None
         if body.closes_at is not None and body.closes_at < now_ms():
             raise HTTPException(400, "close time is in the past")
         cur = con.execute(
-            "INSERT INTO pm_markets(question, details, creator_id, b, closes_at, created_at)"
-            " VALUES(?,?,?,?,?,?)",
-            (body.question.strip(), body.details.strip(), me["id"], LIQUIDITY_B,
+            "INSERT INTO pm_markets(question, details, creator_id, b, kind, outcomes, cuts, unit,"
+            " q, closes_at, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (body.question.strip(), body.details.strip(), me["id"], LIQUIDITY_B, body.kind,
+             json.dumps(opts, ensure_ascii=False), json.dumps(cuts) if cuts else None,
+             body.unit.strip() if body.kind == "amount" else "", json.dumps([0.0] * len(opts)),
              body.closes_at, now_ms()),
         )
         return cur.lastrowid, me["name"]
 
     mid, who = write(go)
-    tg(f"🍺 New market by {who}: {body.question.strip()}\n{PAGE_URL}#m{mid}")
+    if body.kind == "date":
+        extra = "\nDate: " + " / ".join(opts)
+    elif cuts:
+        extra = f"\nAmount ({body.unit.strip() or 'number'}): " + " / ".join(opts)
+    else:
+        extra = "" if opts == ["Yes", "No"] else "\nOptions: " + " / ".join(opts)
+    tg(f"🍺 New market by {who}: {body.question.strip()}{extra}\n{PAGE_URL}#m{mid}")
     return {"id": mid}
 
 
 class Trade(BaseModel):
-    side: str = Field(pattern="^(YES|NO)$")
+    outcome: int = Field(ge=0, lt=MAX_OPTIONS)
     action: str = Field(pattern="^(buy|sell)$")
     amount: float = Field(gt=0, le=MAX_TRADE)  # beers to spend (buy) / shares to sell (sell)
 
@@ -293,47 +448,44 @@ def trade(mid: int, body: Trade, request: Request, x_pm_key: str = Header(None))
         m = market_row(con, mid)
         if m["status"] != "open" or (m["closes_at"] and now_ms() > m["closes_at"]):
             raise HTTPException(400, "trading is closed")
-        pos = con.execute(
-            "SELECT yes, no FROM pm_positions WHERE user_id=? AND market_id=?", (me["id"], mid)
-        ).fetchone() or (0.0, 0.0)
-        qy, qn, b = m["q_yes"], m["q_no"], m["b"]
-        yes_side = body.side == "YES"
+        i = int(parse_outcome(m, body.outcome, allow_na=False))
+        shares, spent = position(con, me["id"], m)
+        q, b = m["q"], m["b"]
         if body.action == "buy":
-            if body.amount > me["balance"] + 1e-9:
-                raise HTTPException(400, "not enough beer")
-            spend = min(body.amount, me["balance"])
-            sh = shares_for_spend(qy if yes_side else qn, qn if yes_side else qy, b, spend)
-            paid = spend
+            room = me["balance"] + DEBT_LIMIT
+            if body.amount > room + 1e-9:
+                raise HTTPException(400, f"that would put you over {DEBT_LIMIT:g} beers of debt")
+            paid = min(body.amount, room)
+            sh = shares_for_spend(q, i, b, paid)
         else:
-            held = pos[0] if yes_side else pos[1]
-            if body.amount > held + 1e-9:
+            if body.amount > shares[i] + 1e-9:
                 raise HTTPException(400, "you don't hold that many shares")
-            sh = -min(body.amount, held)
-            nqy, nqn = (qy + sh, qn) if yes_side else (qy, qn + sh)
-            paid = cost(nqy, nqn, b) - cost(qy, qn, b)  # negative = refund
-        nqy, nqn = (qy + sh, qn) if yes_side else (qy, qn + sh)
-        p_after = p_yes(nqy, nqn, b)
-        con.execute("UPDATE pm_markets SET q_yes=?, q_no=? WHERE id=?", (nqy, nqn, mid))
+            sh = -min(body.amount, shares[i])
+            nq = list(q); nq[i] += sh
+            paid = cost(nq, b) - cost(q, b)  # negative = refund
+        nq = list(q); nq[i] += sh
+        shares[i] += sh
+        p_after = probs(nq, b)
+        con.execute("UPDATE pm_markets SET q=? WHERE id=?", (json.dumps(nq), mid))
         con.execute("UPDATE pm_users SET balance = balance - ? WHERE id=?", (paid, me["id"]))
-        col = "yes" if yes_side else "no"
         con.execute(
-            f"INSERT INTO pm_positions(user_id, market_id, {col}, spent) VALUES(?,?,?,?) "
-            f"ON CONFLICT(user_id, market_id) DO UPDATE SET {col} = {col} + excluded.{col},"
-            " spent = spent + excluded.spent",
-            (me["id"], mid, sh, paid),
+            "INSERT INTO pm_positions(user_id, market_id, shares, spent) VALUES(?,?,?,?) "
+            "ON CONFLICT(user_id, market_id) DO UPDATE SET shares=excluded.shares, spent=excluded.spent",
+            (me["id"], mid, json.dumps(shares), spent + paid),
         )
         con.execute(
-            "INSERT INTO pm_trades(market_id, user_id, side, shares, cost, p_yes_after, ts)"
+            "INSERT INTO pm_trades(market_id, user_id, idx, shares, cost, probs_after, ts)"
             " VALUES(?,?,?,?,?,?,?)",
-            (mid, me["id"], body.side, sh, paid, p_after, now_ms()),
+            (mid, me["id"], i, sh, paid, json.dumps(p_after), now_ms()),
         )
-        return {"shares": sh, "cost": paid, "p_yes": p_after}
+        return {"shares": sh, "cost": paid, "probs": p_after}
 
     return write(go)
 
 
 class Suggest(BaseModel):
-    outcome: str = Field(pattern="^(YES|NO|NA)$")
+    outcome: str = Field(default="", max_length=4)   # option index as text, or "NA"
+    value: float | None = None                         # amount markets: the number
     note: str = Field(default="", max_length=500)
 
 
@@ -346,6 +498,7 @@ def suggest(mid: int, body: Suggest, request: Request, x_pm_key: str = Header(No
         m = market_row(con, mid)
         if m["status"] != "open":
             raise HTTPException(400, "already resolved")
+        o, v = resolve_target(m, body.outcome, body.value)
         recent = con.execute(
             "SELECT COUNT(*) FROM pm_suggestions WHERE user_id=? AND ts > ?",
             (me["id"], now_ms() - 3600_000),
@@ -354,19 +507,26 @@ def suggest(mid: int, body: Suggest, request: Request, x_pm_key: str = Header(No
             raise HTTPException(429, "easy there, max 10 suggestions an hour")
         con.execute(
             "INSERT INTO pm_suggestions(market_id, user_id, outcome, note, ts) VALUES(?,?,?,?,?)",
-            (mid, me["id"], body.outcome, body.note.strip(), now_ms()),
+            (mid, me["id"], o if v is None else f"{o}={v!r}", body.note.strip(), now_ms()),
         )
-        return me["name"], m["question"]
+        return me["name"], m, o, v
 
-    who, q = write(go)
-    label = {"YES": "YES", "NO": "NO", "NA": "N/A (cancel, refund everyone)"}[body.outcome]
+    who, m, o, v = write(go)
+    if v is None:
+        lab = outcome_label(m, o)
+    elif m["kind"] == "date":
+        lab = time.strftime("%-d %b %Y", time.gmtime(v / 1000))
+    else:
+        lab = f"{fmt_num(v)} {m['unit']}".strip()
     note = f"\n“{body.note.strip()}”" if body.note.strip() else ""
-    sent = tg(f"🍺 {who} suggests resolving market #{mid} as {label}\n{q}{note}\n{PAGE_URL}#m{mid}")
+    sent = tg(f"🍺 {who} suggests resolving market #{mid} as {lab}\n"
+              f"{m['question']}{note}\n{PAGE_URL}#m{mid}")
     return {"sent": sent}
 
 
 class Resolve(BaseModel):
-    outcome: str = Field(pattern="^(YES|NO|NA)$")
+    outcome: str = Field(default="", max_length=4)   # winning option index as text, or "NA"
+    value: float | None = None                         # amount markets: the actual number
 
 
 @router.post("/markets/{mid}/resolve")
@@ -380,19 +540,20 @@ def resolve(mid: int, body: Resolve, request: Request, x_pm_key: str = Header(No
         m = market_row(con, mid)
         if m["status"] != "open":
             raise HTTPException(400, "already resolved")
-        payouts = []
-        for uid, y, n, spent in con.execute(
-            "SELECT user_id, yes, no, spent FROM pm_positions WHERE market_id=?", (mid,)
+        o, v = resolve_target(m, body.outcome, body.value)
+        paid = 0
+        for uid, sh, spent in con.execute(
+            "SELECT user_id, shares, spent FROM pm_positions WHERE market_id=?", (mid,)
         ).fetchall():
-            pay = {"YES": y, "NO": n, "NA": spent}[body.outcome]
+            pay = spent if o == "NA" else json.loads(sh)[int(o)]
             if abs(pay) > 1e-12:
                 con.execute("UPDATE pm_users SET balance = balance + ? WHERE id=?", (pay, uid))
-            payouts.append((uid, pay))
+                paid += 1
         con.execute(
-            "UPDATE pm_markets SET status='resolved', outcome=?, resolved_at=? WHERE id=?",
-            (body.outcome, now_ms(), mid),
+            "UPDATE pm_markets SET status='resolved', outcome=?, value=?, resolved_at=? WHERE id=?",
+            (o, v, now_ms(), mid),
         )
-        return {"paid": len(payouts)}
+        return {"paid": paid}
 
     return write(go)
 
