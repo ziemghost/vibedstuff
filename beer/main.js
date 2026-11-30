@@ -296,8 +296,8 @@ function renderPeople() {
 const draft = { kind: "yn", options: ["", "", ""], brackets: "5", hide: [] };
 // Date markets exist server-side but are left out of the UI (Matti: do dates as multiple choice).
 const KINDS = [["yn", "Yes / No"], ["multi", "Multiple choice"], ["amount", "Amount"]];
-const DPLACE = { yn: "Green means anything with a green shade, lime included.", multi: "Her first drink of the night; a shared pitcher counts as hers too.", amount: "Counted from today to the day it happens, in whole weeks rounded up.", date: "The day she actually arrives." };
-const PLACE = { yn: "Will Miko wear green today?", multi: "What will Margo order first at the bar?", amount: "How many weeks until Coolhead happens?", date: "When will Margo finally visit?" };
+const DPLACE = { yn: "Green means anything with a green shade, lime included.", multi: "The programme she actually enrols in; an offer alone doesn't count.", amount: "Counted from today to the day it happens, in whole weeks rounded up.", date: "The day she actually arrives." };
+const PLACE = { yn: "Will Miko wear green today?", multi: "What master's will Marta do?", amount: "How many weeks until Coolhead happens?", date: "When will Margo finally visit?" };
 function renderNew() {
   return `<div class="card">
     <div class="lbl" style="margin-top:0">Question</div>
