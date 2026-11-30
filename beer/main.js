@@ -8,9 +8,14 @@ const app = document.getElementById("app");
 // ── key handling ──────────────────────────────────────────────────────────
 function store(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }
 function load(k) { try { return localStorage.getItem(k); } catch { return null; } }
+// The first link opened in a browser is its identity for good (Matti: a shared link
+// is fine, but people keep using their own id). Someone else's link opened here is
+// ignored silently; we only pass it along so the server can tell Matti.
 const urlKey = new URLSearchParams(location.search).get("k");
-if (urlKey) store("beerKey", urlKey);
-const KEY = urlKey || load("beerKey");
+const storedKey = load("beerKey");
+let KEY, SHARED = null;
+if (storedKey && urlKey && urlKey !== storedKey) { KEY = storedKey; SHARED = urlKey; }
+else { if (urlKey) store("beerKey", urlKey); KEY = urlKey || storedKey; }
 // Random per-browser id (kept like a cookie) so the server can tell Matti when a
 // personal link gets opened in someone else's browser.
 let DEVICE = load("beerDevice");
@@ -49,7 +54,7 @@ function toast(msg) {
 async function api(path, body) {
   const r = await fetch(API + path, {
     method: body ? "POST" : "GET",
-    headers: { "X-PM-Key": KEY || "", "X-PM-Device": DEVICE, ...(body ? { "Content-Type": "application/json" } : {}) },
+    headers: { "X-PM-Key": KEY || "", "X-PM-Device": DEVICE, ...(SHARED ? { "X-PM-Shared": SHARED } : {}), ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await r.json().catch(() => ({}));

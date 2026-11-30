@@ -414,7 +414,7 @@ def short_ua(ua):
     return f"{dev} / {'Edge' if br == 'Edg' else br}"
 
 
-def track_device(request, key, device):
+def track_device(request, key, device, stayed_as=None):
     """Link-sharing detector (Matti: links must not be passed on). Each browser keeps
     a random id; we alert him when a browser already tied to one person opens
     someone else's link. One person on several devices is fine (Matti: doesn't matter)."""
@@ -439,8 +439,12 @@ def track_device(request, key, device):
                     " VALUES(?,?,?,?,?,?)", (me["id"], device, ua, ip, t, t))
         where = f"{short_ua(ua)}, IP {ip or '?'}"
         if others:
+            stay = ""
+            if stayed_as:
+                r = con.execute("SELECT name FROM pm_users WHERE key=?", (stayed_as,)).fetchone()
+                stay = f" They stay logged in as {r[0]}." if r else ""
             return (f"⚠️ Beer Market: {me['name']}'s link was opened in the same browser as "
-                    f"{' and '.join(o + chr(39) + 's' for o in others)} ({where}). Shared link?")
+                    f"{' and '.join(o + chr(39) + 's' for o in others)} ({where}). Shared link?{stay}")
         return None
 
     msg = write(go)
@@ -449,9 +453,17 @@ def track_device(request, key, device):
 
 
 @router.get("/state")
-def state(request: Request, x_pm_key: str = Header(None), x_pm_device: str = Header(None)):
+def state(request: Request, x_pm_key: str = Header(None), x_pm_device: str = Header(None),
+          x_pm_shared: str = Header(None)):
     enforce_origin(request)
     track_device(request, x_pm_key, x_pm_device)
+    if x_pm_shared and x_pm_shared != x_pm_key:
+        # Someone else's link opened in this browser; the page stays as its owner.
+        # Recording it against the link's owner triggers the one-time alert to Matti.
+        try:
+            track_device(request, x_pm_shared, x_pm_device, stayed_as=x_pm_key)
+        except HTTPException:
+            pass
 
     def go(con):
         me = user_by_key(con, x_pm_key)
