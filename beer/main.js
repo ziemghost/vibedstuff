@@ -205,7 +205,7 @@ function detail(m) {
     const canSell = m.mine.shares.some((x) => x > 1e-6);
     const chips = f.mode === "buy" ? [1, 2, 3] : [];
     const guess = m.kind === "amount" && f.mode === "buy"
-      ? `<div class="row"><input type="number" step="any" inputmode="decimal" placeholder="Your guess${m.unit ? ` (${esc(m.unit)})` : ""}" data-guess="${m.id}" value="${esc(f.guess ?? "")}" style="width:100%;text-align:left"></div><div class="sub" style="margin:-4px 0 8px">…or tap a bracket</div>`
+      ? `<div class="row"><input type="number" step="${m.integer ? 1 : "any"}" inputmode="${m.integer ? "numeric" : "decimal"}" placeholder="Your guess${m.unit ? ` (${esc(m.unit)})` : ""}" data-guess="${m.id}" value="${esc(f.guess ?? "")}" style="width:100%;text-align:left"></div><div class="sub" style="margin:-4px 0 8px">…or tap a bracket</div>`
       : "";
     const canAdd = m.kind === "choice" && !isYN(m) && !m.exhaustive && f.mode === "buy" && m.outcomes.length < 10;
     const addOpt = canAdd ? `<div class="row addopt"><input type="text" maxlength="60" placeholder="Missing an answer? Add it" value="${esc(f.newopt || "")}" data-newopt="${m.id}">
@@ -223,7 +223,7 @@ function detail(m) {
   if (ordered(m)) {
     const inp = (attr) => m.kind === "date"
       ? `<input type="date" ${attr}="${m.id}" value="${esc(f[attr] || "")}">`
-      : `<input type="number" step="any" inputmode="decimal" placeholder="${m.unit ? esc(m.unit) : "number"}" ${attr}="${m.id}" value="${esc(f[attr] || "")}">`;
+      : `<input type="number" step="${m.integer ? 1 : "any"}" inputmode="${m.integer ? "numeric" : "decimal"}" placeholder="${m.unit ? esc(m.unit) : "number"}" ${attr}="${m.id}" value="${esc(f[attr] || "")}">`;
     h += `<div class="lbl">Know the answer?</div><div class="row">${inp("data-sugv")}<button class="ghost" data-sugna="${m.id}">Cancel?</button></div>
       <div class="row"><input type="text" maxlength="500" placeholder="Proof / comment (optional)" value="${esc(f.note)}" data-note="${m.id}"></div>
       <button class="go ghost" data-suggest="${m.id}">Suggest to Matti</button>`;
@@ -306,7 +306,8 @@ function renderNew() {
     <div class="kinds">${KINDS.map(([k, l]) => `<button class="${draft.kind === k ? "on" : ""}" data-kind="${k}">${l}</button>`).join("")}</div>
     ${draft.kind === "amount" ? `<div class="lbl">Range</div><div class="row"><input type="number" step="any" inputmode="decimal" placeholder="from (e.g. 0)" data-dr="lo" value="${esc(draft.lo || "")}">
       <input type="number" step="any" inputmode="decimal" placeholder="to (e.g. 30)" data-dr="hi" value="${esc(draft.hi || "")}"></div>
-      <div class="row"><input type="text" maxlength="20" placeholder="unit (e.g. min)" data-dr="unit" value="${esc(draft.unit || "")}">${bracketSel()}</div>` : ""}
+      <div class="row"><input type="text" maxlength="20" placeholder="unit (e.g. weeks)" data-dr="unit" value="${esc(draft.unit || "")}">${bracketSel()}</div>
+      <label class="check"><input type="checkbox" data-int="1" ${draft.integer ? "checked" : ""}> Whole numbers only (brackets like 0–4, 5–9, 10+)</label>` : ""}
     ${draft.kind === "date" ? `<div class="lbl">Range</div><div class="row"><input type="date" data-dr="dlo" value="${esc(draft.dlo || "")}"><input type="date" data-dr="dhi" value="${esc(draft.dhi || "")}"></div>
       <div class="row">${bracketSel()}</div>` : ""}
     ${(draft.kind === "amount" || draft.kind === "date") ? `<p class="sub">The range gets split into brackets; the first and last are open-ended. People bet on brackets, and Matti resolves with the actual ${draft.kind === "date" ? "date" : "number"}.</p>` : ""}
@@ -476,7 +477,7 @@ app.addEventListener("click", async (ev) => {
     } else if (draft.kind === "amount") {
       const lo = parseFloat(draft.lo), hi = parseFloat(draft.hi);
       if (!isFinite(lo) || !isFinite(hi) || hi <= lo) return toast("Give a range, from < to");
-      Object.assign(body, { kind: "amount", lo, hi, unit: (draft.unit || "").trim(), brackets: +draft.brackets });
+      Object.assign(body, { kind: "amount", lo, hi, unit: (draft.unit || "").trim(), brackets: +draft.brackets, integer: !!draft.integer });
     } else if (draft.kind === "date") {
       const lo = Date.parse(draft.dlo + "T00:00:00Z"), hi = Date.parse(draft.dhi + "T00:00:00Z");
       if (isNaN(lo) || isNaN(hi) || hi <= lo) return toast("Pick both dates, from before to");
@@ -485,7 +486,7 @@ app.addEventListener("click", async (ev) => {
     t.disabled = true;
     try {
       const r = await api("/markets", body);
-      Object.assign(draft, { q: "", d: "", c: "", kind: "yn", options: ["", "", ""], lo: "", hi: "", unit: "", dlo: "", dhi: "", brackets: "5", hide: [], exhaustive: false });
+      Object.assign(draft, { q: "", d: "", c: "", kind: "yn", options: ["", "", ""], lo: "", hi: "", unit: "", dlo: "", dhi: "", brackets: "5", hide: [], exhaustive: false, integer: false });
       tab = "markets"; openId = r.id; history.replaceState(null, "", `#m${r.id}`);
       await refresh(); scrollToOpen(); toast("Market's open 🍺");
     } catch (e) { toast(e.message); t.disabled = false; }
@@ -511,6 +512,7 @@ app.addEventListener("input", (ev) => {
   if (d.resv) { form[d.resv]["data-resv"] = t.value; return; }
   if (d.dr) { draft[d.dr] = t.value; return; }
   if (d.exh) { draft.exhaustive = t.checked; return; }
+  if (d.int) { draft.integer = t.checked; return; }
   const id = d.amtn;
   if (!id) return;
   const f = form[id], m = market(id);

@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS pm_markets (
   unit TEXT NOT NULL DEFAULT '',             -- amount: e.g. "min"
   value REAL,                                -- amount/date: the actual number / epoch ms it resolved at
   exhaustive INTEGER NOT NULL DEFAULT 0,     -- multiple choice: 1 = bettors can't add options
+  integer INTEGER NOT NULL DEFAULT 0,        -- amount: whole-number brackets and answers
   q TEXT NOT NULL,                           -- JSON list of LMSR quantities
   status TEXT NOT NULL DEFAULT 'open',      -- open | resolved
   outcome TEXT,                              -- winning index ('0', '1', ...) | 'NA'
@@ -121,7 +122,8 @@ def init(con):
     cols = [r[1] for r in con.execute("PRAGMA table_info(pm_markets)")]
     for col, decl in [("kind", "TEXT NOT NULL DEFAULT 'choice'"), ("cuts", "TEXT"),
                       ("unit", "TEXT NOT NULL DEFAULT ''"), ("value", "REAL"),
-                      ("exhaustive", "INTEGER NOT NULL DEFAULT 0")]:
+                      ("exhaustive", "INTEGER NOT NULL DEFAULT 0"),
+                      ("integer", "INTEGER NOT NULL DEFAULT 0")]:
         if col not in cols:
             con.execute(f"ALTER TABLE pm_markets ADD COLUMN {col} {decl}")
     con.commit()
@@ -174,14 +176,14 @@ def user_by_key(con, key):
 def market_row(con, mid):
     r = con.execute(
         "SELECT id, question, details, creator_id, b, outcomes, q, status, outcome,"
-        " closes_at, created_at, resolved_at, kind, cuts, unit, value, exhaustive FROM pm_markets WHERE id = ?",
+        " closes_at, created_at, resolved_at, kind, cuts, unit, value, exhaustive, integer FROM pm_markets WHERE id = ?",
         (mid,),
     ).fetchone()
     if not r:
         raise HTTPException(404, "no such market")
     keys = ["id", "question", "details", "creator_id", "b", "outcomes", "q",
             "status", "outcome", "closes_at", "created_at", "resolved_at",
-            "kind", "cuts", "unit", "value", "exhaustive"]
+            "kind", "cuts", "unit", "value", "exhaustive", "integer"]
     m = dict(zip(keys, r))
     m["outcomes"] = json.loads(m["outcomes"])
     m["cuts"] = json.loads(m["cuts"]) if m["cuts"] else None
@@ -214,6 +216,19 @@ def position(con, uid, m):
 
 def fmt_num(x):
     return f"{x:g}" if abs(x) >= 1000 or x == int(x) else f"{x:.2f}".rstrip("0").rstrip(".")
+
+
+def int_brackets(lo, hi, n):
+    """Whole-number brackets: cut k is the first value of bracket k. Labels are
+    inclusive ('6–11', '7'); the first and last are open-ended ('5 or less', '24+')."""
+    lo, hi = math.floor(lo), math.ceil(hi)
+    if hi - lo < n:
+        raise HTTPException(400, f"pick a range wider than {n} or fewer brackets")
+    cuts = sorted({lo + round((hi - lo) * k / n) for k in range(1, n)})
+    labels = [f"{cuts[0] - 1} or less"]
+    labels += [str(a) if b - a == 1 else f"{a}–{b - 1}" for a, b in zip(cuts, cuts[1:])]
+    labels.append(f"{cuts[-1]}+")
+    return [float(c) for c in cuts], labels
 
 
 def amount_brackets(lo, hi, n):
@@ -264,6 +279,8 @@ def resolve_target(m, outcome, value):
     if m["kind"] in ("amount", "date") and outcome != "NA":
         if value is None or not math.isfinite(value):
             raise HTTPException(400, "give the actual number")
+        if m["integer"] and value != int(value):
+            raise HTTPException(400, "this market takes whole numbers")
         return str(bracket_of(m["cuts"], value)), value
     return parse_outcome(m, outcome), None
 
@@ -301,7 +318,7 @@ def market_view(con, m, uid, names):
         "details": m["details"],
         "creator": names.get(m["creator_id"], "?"),
         "kind": m["kind"], "cuts": m["cuts"], "unit": m["unit"], "value": m["value"],
-        "exhaustive": bool(m["exhaustive"]),
+        "exhaustive": bool(m["exhaustive"]), "integer": bool(m["integer"]),
         "hidden_from": sorted(names.get(u, "?") for u in hidden_ids(con, m["id"])),
         "outcomes": m["outcomes"],
         "probs": probs(m["q"], m["b"]),
@@ -414,6 +431,7 @@ class NewMarket(BaseModel):
     unit: str = Field(default="", max_length=20)
     hide_from: list[str] = Field(default_factory=list, max_length=50)  # names who won't see it
     exhaustive: bool = False         # multiple choice: the options can't be extended
+    integer: bool = False            # amount: whole-number brackets
     closes_at: int | None = None
 
 
@@ -428,6 +446,8 @@ def create_market(body: NewMarket, request: Request, x_pm_key: str = Header(None
             raise HTTPException(400, "range end must be above the start")
         if body.kind == "date":
             cuts, opts = date_brackets(int(body.lo), int(body.hi), body.brackets)
+        elif body.integer:
+            cuts, opts = int_brackets(body.lo, body.hi, body.brackets)
         else:
             cuts, opts = amount_brackets(body.lo, body.hi, body.brackets)
     else:
@@ -458,11 +478,12 @@ def create_market(body: NewMarket, request: Request, x_pm_key: str = Header(None
                 hide.add(r[0])
         cur = con.execute(
             "INSERT INTO pm_markets(question, details, creator_id, b, kind, outcomes, cuts, unit,"
-            " q, closes_at, created_at, exhaustive) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            " q, closes_at, created_at, exhaustive, integer) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (body.question.strip(), body.details.strip(), me["id"], LIQUIDITY_B, body.kind,
              json.dumps(opts, ensure_ascii=False), json.dumps(cuts) if cuts else None,
              body.unit.strip() if body.kind == "amount" else "", json.dumps([0.0] * len(opts)),
-             body.closes_at, now_ms(), int(body.exhaustive)),
+             body.closes_at, now_ms(), int(body.exhaustive),
+             int(body.integer and body.kind == "amount")),
         )
         for uid in hide:
             con.execute("INSERT INTO pm_hidden(market_id, user_id) VALUES(?,?)", (cur.lastrowid, uid))
