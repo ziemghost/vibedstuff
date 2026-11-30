@@ -479,14 +479,18 @@ def state(request: Request, x_pm_key: str = Header(None), x_pm_device: str = Hea
         for m in ms:
             if m["status"] != "open":
                 continue
+            # Expected payout at today's odds, mirroring resolve(): if outcome i wins,
+            # holders split the pool; if nobody holds i, everyone gets their stake back.
             p = probs(m["q"], m["b"])
             pool, out = pool_stats(con, m)
-            rate = [pool / o if o > 1e-9 else 0.0 for o in out]   # beers per winning share
-            for uid, sh in con.execute(
-                "SELECT user_id, shares FROM pm_positions WHERE market_id=?", (m["id"],)
+            for uid, sh, spent in con.execute(
+                "SELECT user_id, shares, spent FROM pm_positions WHERE market_id=?", (m["id"],)
             ):
-                worth[uid] = worth.get(uid, 0) + sum(
-                    s * pi * r for s, pi, r in zip(json.loads(sh), p, rate))
+                sh = json.loads(sh)
+                sh += [0.0] * (len(out) - len(sh))
+                ev = sum(pi * (sh[i] * pool / out[i] if out[i] > 1e-9 else spent)
+                         for i, pi in enumerate(p))
+                worth[uid] = worth.get(uid, 0) + ev
         return {
             "me": me,
             # Leaderboard only lists people who have placed at least one bet.
