@@ -9,6 +9,8 @@
 - Prices come from an LMSR market maker (liquidity b), so there is always
   someone to trade with. A winning share pays 1 beer.
 - "Suggest resolution" sends the admin a Telegram message.
+- A creator can hide a market from some people (pm_hidden); for them it doesn't exist.
+  The admin can't be hidden from, since they resolve.
 
 Users are created out-of-band with server/pm_admin.py (no signup endpoint).
 """
@@ -88,6 +90,11 @@ CREATE TABLE IF NOT EXISTS pm_trades (
   cost REAL NOT NULL,       -- + paid, - received
   probs_after TEXT NOT NULL,
   ts INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pm_hidden (       -- market is invisible to these users
+  market_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  PRIMARY KEY (market_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS pm_suggestions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -177,6 +184,18 @@ def market_row(con, mid):
     m["outcomes"] = json.loads(m["outcomes"])
     m["cuts"] = json.loads(m["cuts"]) if m["cuts"] else None
     m["q"] = json.loads(m["q"])
+    return m
+
+
+def hidden_ids(con, mid):
+    return {r[0] for r in con.execute("SELECT user_id FROM pm_hidden WHERE market_id=?", (mid,))}
+
+
+def visible_market(con, mid, uid):
+    """market_row, but a market hidden from this user doesn't exist for them."""
+    m = market_row(con, mid)
+    if uid in hidden_ids(con, mid):
+        raise HTTPException(404, "no such market")
     return m
 
 
@@ -275,6 +294,7 @@ def market_view(con, m, uid, names):
         "details": m["details"],
         "creator": names.get(m["creator_id"], "?"),
         "kind": m["kind"], "cuts": m["cuts"], "unit": m["unit"], "value": m["value"],
+        "hidden_from": sorted(names.get(u, "?") for u in hidden_ids(con, m["id"])),
         "outcomes": m["outcomes"],
         "probs": probs(m["q"], m["b"]),
         "q": m["q"], "b": m["b"],
@@ -348,7 +368,9 @@ def state(request: Request, x_pm_key: str = Header(None)):
         # Net worth = balance + open positions valued at current prices.
         worth = {u[0]: u[2] for u in users}
         ms = [market_row(con, r[0]) for r in con.execute(
-            "SELECT id FROM pm_markets ORDER BY status='resolved', id DESC").fetchall()]
+            "SELECT id FROM pm_markets WHERE id NOT IN"
+            " (SELECT market_id FROM pm_hidden WHERE user_id=?)"
+            " ORDER BY status='resolved', id DESC", (me["id"],)).fetchall()]
         for m in ms:
             if m["status"] != "open":
                 continue
@@ -363,6 +385,9 @@ def state(request: Request, x_pm_key: str = Header(None)):
             "people": [{"name": u[1], "balance": u[2], "worth": worth[u[0]]} for u in users
                        if u[0] in traders],
             "markets": [market_view(con, m, me["id"], names) for m in ms],
+            # Everyone who can be hidden from a new market (not you, not the admin).
+            "hideable": [u[1] for u in con.execute(
+                "SELECT id, name FROM pm_users WHERE is_admin=0 AND id<>? ORDER BY name", (me["id"],))],
             "start_balance": START_BALANCE,
             "debt_limit": DEBT_LIMIT,
         }
@@ -379,6 +404,7 @@ class NewMarket(BaseModel):
     hi: float | None = None          # amount: range end (date: epoch ms)
     brackets: int = Field(default=5, ge=2, le=MAX_OPTIONS)
     unit: str = Field(default="", max_length=20)
+    hide_from: list[str] = Field(default_factory=list, max_length=50)  # names who won't see it
     closes_at: int | None = None
 
 
@@ -412,6 +438,15 @@ def create_market(body: NewMarket, request: Request, x_pm_key: str = Header(None
             raise HTTPException(507, "too many markets")
         if body.closes_at is not None and body.closes_at < now_ms():
             raise HTTPException(400, "close time is in the past")
+        hide = set()
+        for name in body.hide_from:
+            r = con.execute("SELECT id, is_admin FROM pm_users WHERE name=?", (name,)).fetchone()
+            if not r:
+                raise HTTPException(400, f"unknown person: {name}")
+            if r[1]:
+                raise HTTPException(400, "the admin resolves markets, so can't be hidden from them")
+            if r[0] != me["id"]:
+                hide.add(r[0])
         cur = con.execute(
             "INSERT INTO pm_markets(question, details, creator_id, b, kind, outcomes, cuts, unit,"
             " q, closes_at, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
@@ -420,6 +455,8 @@ def create_market(body: NewMarket, request: Request, x_pm_key: str = Header(None
              body.unit.strip() if body.kind == "amount" else "", json.dumps([0.0] * len(opts)),
              body.closes_at, now_ms()),
         )
+        for uid in hide:
+            con.execute("INSERT INTO pm_hidden(market_id, user_id) VALUES(?,?)", (cur.lastrowid, uid))
         return cur.lastrowid, me["name"]
 
     mid, who = write(go)
@@ -429,6 +466,8 @@ def create_market(body: NewMarket, request: Request, x_pm_key: str = Header(None
         extra = f"\nAmount ({body.unit.strip() or 'number'}): " + " / ".join(opts)
     else:
         extra = "" if opts == ["Yes", "No"] else "\nOptions: " + " / ".join(opts)
+    if body.hide_from:
+        extra += "\n🤫 Hidden from: " + ", ".join(sorted(set(body.hide_from)))
     tg(f"🍺 New market by {who}: {body.question.strip()}{extra}\n{PAGE_URL}#m{mid}")
     return {"id": mid}
 
@@ -445,7 +484,7 @@ def trade(mid: int, body: Trade, request: Request, x_pm_key: str = Header(None))
 
     def go(con):
         me = user_by_key(con, x_pm_key)
-        m = market_row(con, mid)
+        m = visible_market(con, mid, me["id"])
         if m["status"] != "open" or (m["closes_at"] and now_ms() > m["closes_at"]):
             raise HTTPException(400, "trading is closed")
         i = int(parse_outcome(m, body.outcome, allow_na=False))
@@ -495,7 +534,7 @@ def suggest(mid: int, body: Suggest, request: Request, x_pm_key: str = Header(No
 
     def go(con):
         me = user_by_key(con, x_pm_key)
-        m = market_row(con, mid)
+        m = visible_market(con, mid, me["id"])
         if m["status"] != "open":
             raise HTTPException(400, "already resolved")
         o, v = resolve_target(m, body.outcome, body.value)

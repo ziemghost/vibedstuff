@@ -155,6 +155,7 @@ function marketCard(m) {
     ? `<span class="tag ${m.outcome === "NA" ? "NA" : isYN(m) ? (m.outcome === "0" ? "YES" : "NO") : "YES"}">${esc(label(m, m.outcome))}</span>`
     : !m.trading_open ? `<span class="tag closed">closed</span>` : "";
   const sub = [`by ${esc(m.creator)}`, ago(m.created_at)];
+  if (m.hidden_from.length) sub.push(`🤫 hidden from ${m.hidden_from.map(esc).join(", ")}`);
   if (m.closes_at && m.status === "open") sub.push(m.trading_open ? `closes ${when(m.closes_at)}` : `closed ${when(m.closes_at)}`);
   const head = `<div><div class="q">${esc(m.question)}${status}</div><div class="sub">${sub.join(" · ")}</div>
       ${mine ? `<div class="mine">You: ${sharesTxt(m, m.mine.shares)}</div>` : ""}</div>`;
@@ -289,7 +290,7 @@ function renderPeople() {
     <p class="sub" style="text-align:center">Only people who've bet are listed. Worth = beers in hand + open bets at today's odds. Everyone starts at ${beers(S.start_balance)} 🍺 and can go ${beers(S.debt_limit)} 🍺 into debt.</p>`;
 }
 
-const draft = { kind: "yn", options: ["", "", ""], brackets: "5" };
+const draft = { kind: "yn", options: ["", "", ""], brackets: "5", hide: [] };
 // Date markets exist server-side but are left out of the UI (Matti: do dates as multiple choice).
 const KINDS = [["yn", "Yes / No"], ["multi", "Multiple choice"], ["amount", "Amount"]];
 const PLACE = { yn: "Will Nikolas be on time on Friday?", multi: "Who shows up last on Friday?", amount: "How many minutes late will Nikolas be?", date: "When will Margo finally visit?" };
@@ -308,6 +309,9 @@ function renderNew() {
     ${draft.kind === "multi" ? `<div id="nopts">${draft.options.map((o, i) => `<div class="row"><input type="text" maxlength="60" placeholder="Option ${i + 1}" value="${esc(o)}" data-opt="${i}">
       ${draft.options.length > 2 ? `<button class="ghost" data-delopt="${i}" aria-label="remove">✕</button>` : ""}</div>`).join("")}
       ${draft.options.length < 10 ? `<button class="toggle" data-addopt="1">＋ Add option</button>` : ""}</div>` : ""}
+    <div class="lbl">Hide from (optional)</div>
+    <div class="hidefrom">${S.hideable.map((n) => `<button class="chip ${draft.hide.includes(n) ? "on" : ""}" data-hide="${esc(n)}">${draft.hide.includes(n) ? "🤫 " : ""}${esc(n)}</button>`).join("")}</div>
+    ${draft.hide.length ? `<p class="sub">${draft.hide.map(esc).join(", ")} won't see this market at all.</p>` : ""}
     <div class="lbl">Details / how it resolves (optional)</div>
     <textarea id="nd" maxlength="2000" placeholder="On time = within 5 min of the agreed time.">${esc(draft.d || "")}</textarea>
     <div class="lbl">Betting closes (optional)</div>
@@ -373,6 +377,7 @@ app.addEventListener("click", async (ev) => {
   }
   if (t.id === "toggleResolved") { showResolved = !showResolved; render(); return; }
   if (d.kind) { saveDraft(); draft.kind = d.kind; render(); return; }
+  if (d.hide) { saveDraft(); const i = draft.hide.indexOf(d.hide); i < 0 ? draft.hide.push(d.hide) : draft.hide.splice(i, 1); render(); return; }
   if (d.addopt) { saveDraft(); draft.options.push(""); render(); document.querySelector(`[data-opt="${draft.options.length - 1}"]`)?.focus(); return; }
   if (d.delopt) { saveDraft(); draft.options.splice(+d.delopt, 1); render(); return; }
   if (d.pick) {
@@ -448,7 +453,7 @@ app.addEventListener("click", async (ev) => {
     saveDraft();
     const q = (draft.q || "").trim();
     if (q.length < 3) return toast("Write a question first");
-    const body = { question: q, details: (draft.d || "").trim(), closes_at: draft.c ? new Date(draft.c).getTime() : null };
+    const body = { question: q, details: (draft.d || "").trim(), hide_from: draft.hide, closes_at: draft.c ? new Date(draft.c).getTime() : null };
     if (draft.kind === "multi") {
       body.options = draft.options.map((o) => o.trim()).filter(Boolean);
       if (body.options.length < 2) return toast("Add at least 2 options");
@@ -464,7 +469,7 @@ app.addEventListener("click", async (ev) => {
     t.disabled = true;
     try {
       const r = await api("/markets", body);
-      Object.assign(draft, { q: "", d: "", c: "", kind: "yn", options: ["", "", ""], lo: "", hi: "", unit: "", dlo: "", dhi: "", brackets: "5" });
+      Object.assign(draft, { q: "", d: "", c: "", kind: "yn", options: ["", "", ""], lo: "", hi: "", unit: "", dlo: "", dhi: "", brackets: "5", hide: [] });
       tab = "markets"; openId = r.id; history.replaceState(null, "", `#m${r.id}`);
       await refresh(); scrollToOpen(); toast("Market's open 🍺");
     } catch (e) { toast(e.message); t.disabled = false; }
