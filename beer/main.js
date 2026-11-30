@@ -296,6 +296,7 @@ function renderPeople() {
 const draft = { kind: "yn", options: ["", "", ""], brackets: "5", hide: [] };
 // Date markets exist server-side but are left out of the UI (Matti: do dates as multiple choice).
 const KINDS = [["yn", "Yes / No"], ["multi", "Multiple choice"], ["amount", "Amount"]];
+const DPLACE = { yn: "Green means anything with a green shade, lime included.", multi: "Last = the last one to walk in; popping out and back doesn't count.", amount: "Counts every beer from 18:00 until he goes home; a half counts as 0.5.", date: "The day she actually arrives." };
 const PLACE = { yn: "Will Miko wear green today?", multi: "Who shows up last on Friday?", amount: "How many beers will Jani drink on Friday?", date: "When will Margo finally visit?" };
 function renderNew() {
   return `<div class="card">
@@ -317,7 +318,7 @@ function renderNew() {
     <div class="hidefrom">${S.hideable.map((n) => `<button class="chip ${draft.hide.includes(n) ? "on" : ""}" data-hide="${esc(n)}">${draft.hide.includes(n) ? "🤫 " : ""}${esc(n)}</button>`).join("")}</div>
     ${draft.hide.length ? `<p class="sub">${draft.hide.map(esc).join(", ")} won't see this market at all.</p>` : ""}
     <div class="lbl">Details / how it resolves (optional)</div>
-    <textarea id="nd" maxlength="2000" placeholder="Green means anything with a green shade, lime included.">${esc(draft.d || "")}</textarea>
+    <textarea id="nd" maxlength="2000" placeholder="${DPLACE[draft.kind]}">${esc(draft.d || "")}</textarea>
     <div class="lbl">Betting closes (optional)</div>
     <input type="datetime-local" id="nc" value="${esc(draft.c || "")}">
     <button class="go" id="create" style="margin-top:16px">Create market</button>
