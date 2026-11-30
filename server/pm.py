@@ -322,6 +322,22 @@ def pool_stats(con, m):
     return pool, out
 
 
+def stakes(con, m):
+    """Net beers bet on each option (buys minus sell refunds), from the trade log."""
+    st = [0.0] * len(m["outcomes"])
+    for idx, c in con.execute("SELECT idx, cost FROM pm_trades WHERE market_id=?", (m["id"],)):
+        if idx < len(st):
+            st[idx] += c
+    return [max(0.0, x) for x in st]
+
+
+def pot_probs(st):
+    """Displayed chance = each option's share of the beers bet (Matti 2026-11-30: an
+    option nobody bet on shows 0%). Before any bet every option gets an equal share."""
+    tot = sum(st)
+    return [x / tot for x in st] if tot > 1e-9 else [1.0 / len(st)] * len(st)
+
+
 def bracket_mids(m):
     """Midpoint of each amount/date bracket; the open-ended edge brackets get one
     bracket-width of room. Integer brackets use their inclusive value range."""
@@ -372,11 +388,13 @@ def market_view(con, m, uid, names):
         if any(x > 1e-9 for x in sh):
             holders.append({"name": names.get(h_uid, "?"), "shares": sh})
     n = len(m["outcomes"])
-    pad = lambda p: p + [0.0] * (n - len(p))   # options added later start at 0
-    hist = [[m["created_at"], [1.0 / n] * n]] + [
-        [t, pad(json.loads(p))] for t, p in con.execute(
-            "SELECT ts, probs_after FROM pm_trades WHERE market_id=? ORDER BY id", (m["id"],))
-    ]
+    hist, run = [[m["created_at"], [1.0 / n] * n]], [0.0] * n
+    for t, idx, c in con.execute(
+            "SELECT ts, idx, cost FROM pm_trades WHERE market_id=? ORDER BY id", (m["id"],)):
+        if idx < n:
+            run[idx] += c
+        hist.append([t, pot_probs([max(0.0, x) for x in run])])
+    st = stakes(con, m)
     return {
         "id": m["id"],
         "question": m["question"],
@@ -386,7 +404,7 @@ def market_view(con, m, uid, names):
         "exhaustive": bool(m["exhaustive"]), "integer": bool(m["integer"]),
         "hidden_from": sorted(names.get(u, "?") for u in hidden_ids(con, m["id"])),
         "outcomes": m["outcomes"],
-        "probs": probs(m["q"], m["b"]),
+        "probs": pot_probs(st), "stakes": st,
         "q": m["q"], "b": m["b"],
         "status": m["status"],
         "outcome": m["outcome"],
@@ -510,7 +528,7 @@ def state(request: Request, x_pm_key: str = Header(None), x_pm_device: str = Hea
         users = con.execute("SELECT id, name, balance FROM pm_users ORDER BY name").fetchall()
         names = {u[0]: u[1] for u in users}
         traders = {r[0] for r in con.execute("SELECT DISTINCT user_id FROM pm_trades")}
-        # Net worth = balance + open positions valued at current prices.
+        # Net worth = balance + open positions valued at the displayed (pot-share) odds.
         worth = {u[0]: u[2] for u in users}
         ms = [market_row(con, r[0]) for r in con.execute(
             "SELECT id FROM pm_markets WHERE id NOT IN"
@@ -521,7 +539,7 @@ def state(request: Request, x_pm_key: str = Header(None), x_pm_device: str = Hea
                 continue
             # Expected payout at today's odds, using the same rules as resolve()
             # (amount markets assume the answer lands mid-bracket).
-            p = probs(m["q"], m["b"])
+            p = pot_probs(stakes(con, m))
             pool, out = pool_stats(con, m)
             for uid, sh, spent in con.execute(
                 "SELECT user_id, shares, spent FROM pm_positions WHERE market_id=?", (m["id"],)
@@ -672,7 +690,7 @@ def trade(mid: int, body: Trade, request: Request, x_pm_key: str = Header(None))
             " VALUES(?,?,?,?,?,?,?)",
             (mid, me["id"], i, sh, paid, json.dumps(p_after), now_ms()),
         )
-        return {"shares": sh, "cost": paid, "probs": p_after}
+        return {"shares": sh, "cost": paid, "probs": pot_probs(stakes(con, m))}
 
     return write(go)
 

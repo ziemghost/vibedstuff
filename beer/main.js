@@ -68,22 +68,25 @@ async function api(path, body) {
 
 // ── LMSR (mirrors server/pm.py, for live previews) ─────────────────────────
 function lse(xs, b) { const m = Math.max(...xs); return m + b * Math.log(xs.reduce((s, x) => s + Math.exp((x - m) / b), 0)); }
-function probs(q, b) { const m = Math.max(...q); const e = q.map((x) => Math.exp((x - m) / b)); const s = e.reduce((a, c) => a + c, 0); return e.map((x) => x / s); }
 function sharesFor(q, i, b, spend) {
   const c = lse(q, b) + spend, others = lse(q.filter((_, j) => j !== i), b);
   return c + b * Math.log(1 - Math.exp((others - c) / b)) - q[i];
 }
 
+// Displayed chance = share of the beers bet on each option (pot share), like the server.
+function potShare(st, i) { const t = st.reduce((a, c) => a + Math.max(0, c), 0); return t > 1e-9 ? Math.max(0, st[i]) / t : 1 / st.length; }
 function preview(m, f) {
-  const q = [...m.q];
+  const q = [...m.q], st = [...(m.stakes || m.outcomes.map(() => 0))];
   if (f.mode === "buy") {
     const sh = sharesFor(q, f.pick, m.b, f.amount);
-    q[f.pick] += sh;
-    return { shares: sh, cost: f.amount, pAfter: probs(q, m.b)[f.pick] };
+    st[f.pick] += f.amount;
+    return { shares: sh, cost: f.amount, pAfter: potShare(st, f.pick) };
   }
   const before = lse(q, m.b);
   q[f.pick] -= f.amount;
-  return { shares: f.amount, cost: before - lse(q, m.b), pAfter: probs(q, m.b)[f.pick] };
+  const cost = before - lse(q, m.b);
+  st[f.pick] -= cost;
+  return { shares: f.amount, cost, pAfter: potShare(st, f.pick) };
 }
 
 // ── rendering ─────────────────────────────────────────────────────────────
