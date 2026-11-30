@@ -11,6 +11,10 @@ function load(k) { try { return localStorage.getItem(k); } catch { return null; 
 const urlKey = new URLSearchParams(location.search).get("k");
 if (urlKey) store("beerKey", urlKey);
 const KEY = urlKey || load("beerKey");
+// Random per-browser id (kept like a cookie) so the server can tell Matti when a
+// personal link gets opened in someone else's browser.
+let DEVICE = load("beerDevice");
+if (!DEVICE) { DEVICE = (crypto.randomUUID?.() || Math.random().toString(36).slice(2) + Date.now().toString(36)); store("beerDevice", DEVICE); }
 
 // ── state ─────────────────────────────────────────────────────────────────
 let S = null;                     // server state
@@ -45,7 +49,7 @@ function toast(msg) {
 async function api(path, body) {
   const r = await fetch(API + path, {
     method: body ? "POST" : "GET",
-    headers: { "X-PM-Key": KEY || "", ...(body ? { "Content-Type": "application/json" } : {}) },
+    headers: { "X-PM-Key": KEY || "", "X-PM-Device": DEVICE, ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await r.json().catch(() => ({}));

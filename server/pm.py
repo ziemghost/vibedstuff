@@ -98,6 +98,15 @@ CREATE TABLE IF NOT EXISTS pm_hidden (       -- market is invisible to these use
   user_id INTEGER NOT NULL,
   PRIMARY KEY (market_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS pm_devices (       -- browsers each personal link was opened in
+  user_id INTEGER NOT NULL,
+  device TEXT NOT NULL,                      -- random id the page keeps in localStorage
+  ua TEXT NOT NULL DEFAULT '',
+  ip TEXT NOT NULL DEFAULT '',
+  first_seen INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL,
+  PRIMARY KEY (user_id, device)
+);
 CREATE TABLE IF NOT EXISTS pm_suggestions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   market_id INTEGER NOT NULL,
@@ -381,9 +390,51 @@ def read(fn):
 
 # ── endpoints ─────────────────────────────────────────────────────────────
 
+def short_ua(ua):
+    ua = ua or ""
+    dev = next((d for d in ("iPhone", "iPad", "Android", "Mac", "Windows", "Linux") if d in ua), "?")
+    br = next((b for b in ("Edg", "Firefox", "SamsungBrowser", "Chrome", "Safari") if b in ua), "?")
+    return f"{dev} / {'Edge' if br == 'Edg' else br}"
+
+
+def track_device(request, key, device):
+    """Link-sharing detector (Matti: links must not be passed on). Each browser keeps
+    a random id; we alert him when a browser already tied to one person opens
+    someone else's link. One person on several devices is fine (Matti: doesn't matter)."""
+    if not device or len(device) > 64:
+        return
+    ua = (request.headers.get("user-agent") or "")[:300]
+    ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()[:64]
+
+    def go(con):
+        me = user_by_key(con, key)
+        t = now_ms()
+        known = con.execute("SELECT 1 FROM pm_devices WHERE user_id=? AND device=?",
+                            (me["id"], device)).fetchone()
+        if known:
+            con.execute("UPDATE pm_devices SET last_seen=?, ip=?, ua=? WHERE user_id=? AND device=?",
+                        (t, ip, ua, me["id"], device))
+            return None
+        others = [r[0] for r in con.execute(
+            "SELECT DISTINCT u.name FROM pm_devices d JOIN pm_users u ON u.id=d.user_id"
+            " WHERE d.device=? AND d.user_id<>?", (device, me["id"]))]
+        con.execute("INSERT INTO pm_devices(user_id, device, ua, ip, first_seen, last_seen)"
+                    " VALUES(?,?,?,?,?,?)", (me["id"], device, ua, ip, t, t))
+        where = f"{short_ua(ua)}, IP {ip or '?'}"
+        if others:
+            return (f"⚠️ Beer Market: {me['name']}'s link was opened in the same browser as "
+                    f"{' and '.join(o + chr(39) + 's' for o in others)} ({where}). Shared link?")
+        return None
+
+    msg = write(go)
+    if msg:
+        tg(msg)
+
+
 @router.get("/state")
-def state(request: Request, x_pm_key: str = Header(None)):
+def state(request: Request, x_pm_key: str = Header(None), x_pm_device: str = Header(None)):
     enforce_origin(request)
+    track_device(request, x_pm_key, x_pm_device)
 
     def go(con):
         me = user_by_key(con, x_pm_key)
