@@ -7,7 +7,8 @@
   Only the admin (Matti) resolves.
 - Everyone starts at 0 beers and may go up to DEBT_LIMIT beers into debt.
 - Prices come from an LMSR market maker (liquidity b), so there is always
-  someone to trade with. A winning share pays 1 beer.
+  someone to trade with. Markets are zero sum: at resolution the pool (net beers
+  bettors put in) is split over the winning shares, so the house never wins or loses.
 - "Suggest resolution" sends the admin a Telegram message.
 - A creator can hide a market from some people (pm_hidden); for them it doesn't exist.
   The admin can't be hidden from, since they resolve.
@@ -306,6 +307,21 @@ def parse_outcome(m, o, allow_na=True):
     return str(i)
 
 
+def pool_stats(con, m):
+    """Zero-sum accounting (Matti 2026-11-30: markets are zero sum). pool = net beers
+    bettors put in; outstanding[i] = shares held on outcome i. At resolution the whole
+    pool is split over winning shares, so each pays pool/outstanding[win] instead of 1."""
+    n = len(m["outcomes"])
+    pool, out = 0.0, [0.0] * n
+    for sh, spent in con.execute(
+        "SELECT shares, spent FROM pm_positions WHERE market_id=?", (m["id"],)
+    ):
+        pool += spent
+        for i, x in enumerate(json.loads(sh)):
+            out[i] += x
+    return pool, out
+
+
 def market_view(con, m, uid, names):
     mine, spent = position(con, uid, m)
     holders = []
@@ -339,6 +355,7 @@ def market_view(con, m, uid, names):
         "resolved_at": m["resolved_at"],
         "trading_open": m["status"] == "open" and not (m["closes_at"] and now_ms() > m["closes_at"]),
         "mine": {"shares": mine, "spent": spent},
+        "pool": pool_stats(con, m)[0], "outstanding": pool_stats(con, m)[1],
         "holders": holders,
         "history": hist,
     }
@@ -451,10 +468,13 @@ def state(request: Request, x_pm_key: str = Header(None), x_pm_device: str = Hea
             if m["status"] != "open":
                 continue
             p = probs(m["q"], m["b"])
+            pool, out = pool_stats(con, m)
+            rate = [pool / o if o > 1e-9 else 0.0 for o in out]   # beers per winning share
             for uid, sh in con.execute(
                 "SELECT user_id, shares FROM pm_positions WHERE market_id=?", (m["id"],)
             ):
-                worth[uid] = worth.get(uid, 0) + sum(s * pi for s, pi in zip(json.loads(sh), p))
+                worth[uid] = worth.get(uid, 0) + sum(
+                    s * pi * r for s, pi, r in zip(json.loads(sh), p, rate))
         return {
             "me": me,
             # Leaderboard only lists people who have placed at least one bet.
@@ -700,11 +720,17 @@ def resolve(mid: int, body: Resolve, request: Request, x_pm_key: str = Header(No
             raise HTTPException(400, "already resolved")
         o, v = resolve_target(m, body.outcome, body.value)
         paid = 0
+        pool, out = pool_stats(con, m)
+        win = None if o == "NA" else int(o)
+        # Zero sum: winners split the whole pool pro rata to their shares. If nobody
+        # holds the winning outcome there's no one to pay, so everyone is refunded.
+        refund = win is None or out[win] <= 1e-9
+        rate = 0.0 if refund else pool / out[win]
         for uid, sh, spent in con.execute(
             "SELECT user_id, shares, spent FROM pm_positions WHERE market_id=?", (mid,)
         ).fetchall():
             sh = json.loads(sh)
-            pay = spent if o == "NA" else (sh[int(o)] if int(o) < len(sh) else 0.0)
+            pay = spent if refund else (sh[win] if win < len(sh) else 0.0) * rate
             if abs(pay) > 1e-12:
                 con.execute("UPDATE pm_users SET balance = balance + ? WHERE id=?", (pay, uid))
                 paid += 1

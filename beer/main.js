@@ -197,7 +197,8 @@ function detail(m) {
   if (m.holders.length) h += `<div class="holders">${m.holders.map((x) => `${esc(x.name)}: ${sharesTxt(m, x.shares)}`).join(" · ")}</div>`;
 
   if (m.status === "resolved") {
-    const won = m.outcome === "NA" ? m.mine.spent : m.mine.shares[+m.outcome];
+    const w = +m.outcome, refund = m.outcome === "NA" || !(m.outstanding[w] > 1e-9);
+    const won = refund ? m.mine.spent : (m.mine.shares[w] || 0) * m.pool / m.outstanding[w];
     h += `<div class="lbl">Resolved ${m.resolved_at ? when(m.resolved_at) : ""}: ${esc(label(m, m.outcome))}</div>`;
     if (m.mine.spent || won) h += `<div class="preview">You put in <b>${beers(m.mine.spent)}</b> 🍺 and got back <b>${beers(won)}</b> 🍺.</div>`;
     return h + `</div>`;
@@ -267,7 +268,10 @@ function previewText(m, f, max) {
   const r = preview(m, f);
   let t;
   if (f.mode === "buy") {
-    t = `Get <b>${beers(r.shares)} ${o}</b> shares. If ${o} wins you get <b>${beers(r.shares)} 🍺</b> (+${beers(r.shares - r.cost)}). Moves ${o} to ${pct(r.pAfter)}.`;
+    // Zero sum: if this wins, the pool is split over all shares on it.
+    const pool = m.pool + f.amount, onIt = m.outstanding[f.pick] + r.shares;
+    const mineAfter = m.mine.shares[f.pick] + r.shares, get = mineAfter * pool / onIt;
+    t = `Get <b>${beers(r.shares)} ${o}</b> shares. If ${o} wins you'd get about <b>${beers(get)} 🍺</b> from the ${beers(pool)} 🍺 pot (it changes as others bet). Moves ${o} to ${pct(r.pAfter)}.`;
     const after = S.me.balance - f.amount;
     if (after < -1e-9) t += ` You'd owe <b>${beers(-after)} 🍺</b>.`;
   } else {
@@ -294,7 +298,7 @@ function renderPeople() {
   return `<div class="lbl" style="margin-top:4px">Leaderboard</div><div class="card people">${ppl.map((p, i) => `<div class="p"><div class="rank">${i === 0 ? "👑" : i + 1}</div>
     <div>${esc(p.name)}${p.name === S.me.name ? " (you)" : ""}</div>
     <div class="num ${p.worth < -1e-9 ? "neg" : ""}">${beers(p.worth)} 🍺<small>${beers(p.balance)} in hand</small></div></div>`).join("")}</div>
-    <p class="sub" style="text-align:center">Only people who've bet are listed. Worth = beers in hand + open bets at today's odds. Everyone starts at ${beers(S.start_balance)} 🍺 and can go ${beers(S.debt_limit)} 🍺 into debt.</p>`;
+    <p class="sub" style="text-align:center">Markets are zero sum: winners split the pot. Only people who've bet are listed. Worth = beers in hand + open bets at today's odds. Everyone starts at ${beers(S.start_balance)} 🍺 and can go ${beers(S.debt_limit)} 🍺 into debt.</p>`;
 }
 
 const draft = { kind: "yn", options: ["", "", ""], brackets: "5", hide: [] };
