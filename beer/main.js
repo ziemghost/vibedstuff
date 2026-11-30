@@ -293,7 +293,7 @@ function renderPeople() {
 const draft = { kind: "yn", options: ["", "", ""], brackets: "5", hide: [] };
 // Date markets exist server-side but are left out of the UI (Matti: do dates as multiple choice).
 const KINDS = [["yn", "Yes / No"], ["multi", "Multiple choice"], ["amount", "Amount"]];
-const PLACE = { yn: "Will Nikolas be on time on Friday?", multi: "Who shows up last on Friday?", amount: "How many minutes late will Nikolas be?", date: "When will Margo finally visit?" };
+const PLACE = { yn: "Will Miko wear green today?", multi: "Who shows up last on Friday?", amount: "How many minutes late will Nikolas be?", date: "When will Margo finally visit?" };
 function renderNew() {
   return `<div class="card">
     <div class="lbl" style="margin-top:0">Question</div>
