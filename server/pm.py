@@ -322,6 +322,46 @@ def pool_stats(con, m):
     return pool, out
 
 
+def bracket_mids(m):
+    """Midpoint of each amount/date bracket; the open-ended edge brackets get one
+    bracket-width of room. Integer brackets use their inclusive value range."""
+    c = m["cuts"]
+    step = (c[-1] - c[0]) / (len(c) - 1) if len(c) > 1 else max(abs(c[0]), 1.0)
+    lows = [c[0] - step] + c
+    highs = c + [c[-1] + step]
+    if m["integer"]:
+        highs = [h - 1 for h in highs]
+    return [(lo + hi) / 2 for lo, hi in zip(lows, highs)]
+
+
+def payout(m, pool, out, sh, spent, win, value=None):
+    """What one position gets when the market resolves (zero sum: the pool is shared).
+    - cancelled (win None): stake back
+    - someone holds the winning answer: those holders split the pool by shares
+    - amount market, nobody on the answer's bracket: the pool goes to the holders,
+      each bracket weighted by D^2 - d^2, where d is its distance from the answer
+      (to the bracket midpoint) and D the distance of the furthest held bracket, so
+      the furthest gets nothing (Matti 2026-11-30). If all held brackets are equally
+      far (e.g. only one), they share by shares.
+    - otherwise nobody can be paid: stake back"""
+    sh = sh + [0.0] * (len(out) - len(sh))
+    if win is None:
+        return spent
+    if out[win] > 1e-9:
+        return sh[win] * pool / out[win]
+    if m["kind"] in ("amount", "date") and any(o > 1e-9 for o in out):
+        v = bracket_mids(m)[win] if value is None else value
+        d2 = [(mid - v) ** 2 for mid in bracket_mids(m)]
+        far = max(d for d, o in zip(d2, out) if o > 1e-9)
+        w = [far - d if o > 1e-9 else 0.0 for d, o in zip(d2, out)]
+        total = sum(o * wi for o, wi in zip(out, w))
+        if total <= 1e-12:   # all held brackets equally far
+            w = [1.0 if o > 1e-9 else 0.0 for o in out]
+            total = sum(o * wi for o, wi in zip(out, w))
+        return pool * sum(x * wi for x, wi in zip(sh, w)) / total
+    return spent
+
+
 def market_view(con, m, uid, names):
     mine, spent = position(con, uid, m)
     holders = []
@@ -479,17 +519,15 @@ def state(request: Request, x_pm_key: str = Header(None), x_pm_device: str = Hea
         for m in ms:
             if m["status"] != "open":
                 continue
-            # Expected payout at today's odds, mirroring resolve(): if outcome i wins,
-            # holders split the pool; if nobody holds i, everyone gets their stake back.
+            # Expected payout at today's odds, using the same rules as resolve()
+            # (amount markets assume the answer lands mid-bracket).
             p = probs(m["q"], m["b"])
             pool, out = pool_stats(con, m)
             for uid, sh, spent in con.execute(
                 "SELECT user_id, shares, spent FROM pm_positions WHERE market_id=?", (m["id"],)
             ):
                 sh = json.loads(sh)
-                sh += [0.0] * (len(out) - len(sh))
-                ev = sum(pi * (sh[i] * pool / out[i] if out[i] > 1e-9 else spent)
-                         for i, pi in enumerate(p))
+                ev = sum(pi * payout(m, pool, out, sh, spent, i) for i, pi in enumerate(p))
                 worth[uid] = worth.get(uid, 0) + ev
         return {
             "me": me,
@@ -738,15 +776,10 @@ def resolve(mid: int, body: Resolve, request: Request, x_pm_key: str = Header(No
         paid = 0
         pool, out = pool_stats(con, m)
         win = None if o == "NA" else int(o)
-        # Zero sum: winners split the whole pool pro rata to their shares. If nobody
-        # holds the winning outcome there's no one to pay, so everyone is refunded.
-        refund = win is None or out[win] <= 1e-9
-        rate = 0.0 if refund else pool / out[win]
         for uid, sh, spent in con.execute(
             "SELECT user_id, shares, spent FROM pm_positions WHERE market_id=?", (mid,)
         ).fetchall():
-            sh = json.loads(sh)
-            pay = spent if refund else (sh[win] if win < len(sh) else 0.0) * rate
+            pay = payout(m, pool, out, json.loads(sh), spent, win, v)
             if abs(pay) > 1e-12:
                 con.execute("UPDATE pm_users SET balance = balance + ? WHERE id=?", (pay, uid))
                 paid += 1

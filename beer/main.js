@@ -264,8 +264,27 @@ function parseVal(m, raw) {
 }
 
 // What this person gets for each possible answer (mirrors pm.py resolve()).
+function bracketMids(m) {
+  const c = m.cuts, step = c.length > 1 ? (c[c.length - 1] - c[0]) / (c.length - 1) : Math.max(Math.abs(c[0]), 1);
+  const lows = [c[0] - step, ...c], highs = [...c, c[c.length - 1] + step].map((h) => (m.integer ? h - 1 : h));
+  return lows.map((lo, i) => (lo + highs[i]) / 2);
+}
 function payouts(m) {
-  return m.outcomes.map((_, i) => (m.outstanding[i] > 1e-9 ? (m.mine.shares[i] || 0) * m.pool / m.outstanding[i] : m.mine.spent));
+  const sh = m.outcomes.map((_, i) => m.mine.shares[i] || 0);
+  return m.outcomes.map((_, win) => {
+    if (m.outstanding[win] > 1e-9) return sh[win] * m.pool / m.outstanding[win];
+    if (ordered(m) && m.outstanding.some((o) => o > 1e-9)) {
+      // Nobody on that bracket: weight each held bracket by D² − d² (d = distance from the
+      // answer, taken as mid-bracket; D = furthest held bracket, which gets nothing).
+      const mids = bracketMids(m), v = mids[win], held = (i) => m.outstanding[i] > 1e-9;
+      const d2 = mids.map((x) => (x - v) ** 2), far = Math.max(...d2.filter((_, i) => held(i)));
+      let w = d2.map((d, i) => (held(i) ? far - d : 0));
+      let tot = m.outstanding.reduce((s, o, i) => s + o * w[i], 0);
+      if (tot <= 1e-12) { w = m.outstanding.map((_, i) => (held(i) ? 1 : 0)); tot = m.outstanding.reduce((s, o, i) => s + o * w[i], 0); }
+      return m.pool * sh.reduce((s, x, i) => s + x * w[i], 0) / tot;
+    }
+    return m.mine.spent;
+  });
 }
 function positionBox(m) {
   const pay = payouts(m), ev = pay.reduce((s, x, i) => s + x * m.probs[i], 0);
