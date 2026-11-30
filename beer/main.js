@@ -167,7 +167,7 @@ function marketCard(m) {
   if (m.hidden_from.length) sub.push(`🤫 hidden from ${m.hidden_from.map(esc).join(", ")}`);
   if (m.closes_at && m.status === "open") sub.push(m.trading_open ? `closes ${when(m.closes_at)}` : `closed ${when(m.closes_at)}`);
   const head = `<div><div class="q">${esc(m.question)}${status}</div><div class="sub">${sub.join(" · ")}</div>
-      ${mine ? `<div class="mine">You: ${sharesTxt(m, m.mine.shares)}</div>` : ""}</div>`;
+      ${mine ? `<div class="mine">You: ${beers(m.mine.spent)} 🍺 in · ${m.status === "resolved" ? "" : `worth ~${beers(payouts(m).reduce((s, x, i) => s + x * m.probs[i], 0))} 🍺 · `}on ${m.outcomes.map((o, i) => (m.mine.shares[i] > 1e-6 ? esc(o) : "")).filter(Boolean).join(", ")}</div>` : ""}</div>`;
   let html = `<div class="card" id="m${m.id}"><div class="mk" data-open="${m.id}">${head}`;
   html += isYN(m)
     ? `<div class="pct">${pct(m.probs[0])}<small>chance YES</small></div>
@@ -208,6 +208,8 @@ function detail(m) {
     if (m.mine.spent || won) h += `<div class="preview">You put in <b>${beers(m.mine.spent)}</b> 🍺 and got back <b>${beers(won)}</b> 🍺.</div>`;
     return h + `</div>`;
   }
+
+  if (m.mine.shares.some((x) => x > 1e-6)) h += positionBox(m);
 
   if (m.trading_open) {
     const max = f.mode === "buy" ? buyRoom() : m.mine.shares[f.pick];
@@ -259,6 +261,22 @@ function parseVal(m, raw) {
   if (raw == null || raw === "") return null;
   if (m.kind === "date") { const t = Date.parse(raw + "T12:00:00Z"); return isNaN(t) ? null : t; }
   const v = parseFloat(raw); return isFinite(v) ? v : null;
+}
+
+// What this person gets for each possible answer (mirrors pm.py resolve()).
+function payouts(m) {
+  return m.outcomes.map((_, i) => (m.outstanding[i] > 1e-9 ? (m.mine.shares[i] || 0) * m.pool / m.outstanding[i] : m.mine.spent));
+}
+function positionBox(m) {
+  const pay = payouts(m), ev = pay.reduce((s, x, i) => s + x * m.probs[i], 0);
+  const rows = m.outcomes.map((o, i) => ({ o, i, pay: pay[i], held: m.mine.shares[i] || 0 }))
+    .filter((r) => r.held > 1e-6 || ordered(m) || m.outcomes.length <= 4)
+    .map((r) => `<div class="pr"><span class="dot" style="background:${color(m, r.i)}"></span><span>${esc(r.o)}${r.held > 1e-6 ? ` <small>${beers(r.held)} shares</small>` : ""}</span>
+      <span class="${r.pay - m.mine.spent >= 0 ? "up" : "down"}">${beers(r.pay)} 🍺 <small>(${r.pay - m.mine.spent >= 0 ? "+" : ""}${beers(r.pay - m.mine.spent)})</small></span></div>`).join("");
+  return `<div class="pos"><div class="lbl" style="margin-top:0">Your position</div>
+    <div class="sub" style="margin:0 0 8px">You put in <b>${beers(m.mine.spent)} 🍺</b>. Worth about <b>${beers(ev)} 🍺</b> at today's odds. If it resolves as…</div>${rows}
+    ${rows.length < m.outcomes.length ? `<div class="sub">anything else: ${beers(0)} 🍺 <small>(-${beers(m.mine.spent)})</small></div>` : ""}
+    <div class="sub" style="margin-top:6px">Payouts move as others bet (winners split the pot).</div></div>`;
 }
 
 function goText(m, f) {
