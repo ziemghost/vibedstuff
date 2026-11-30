@@ -207,7 +207,10 @@ function detail(m) {
     const guess = m.kind === "amount" && f.mode === "buy"
       ? `<div class="row"><input type="number" step="any" inputmode="decimal" placeholder="Your guess${m.unit ? ` (${esc(m.unit)})` : ""}" data-guess="${m.id}" value="${esc(f.guess ?? "")}" style="width:100%;text-align:left"></div><div class="sub" style="margin:-4px 0 8px">…or tap a bracket</div>`
       : "";
-    h += `<div class="lbl">${f.mode === "buy" ? "Bet on" : "Sell"}</div>${guess}${pickButtons(m, "data-pick", String(f.pick))}
+    const canAdd = m.kind === "choice" && !isYN(m) && !m.exhaustive && f.mode === "buy" && m.outcomes.length < 10;
+    const addOpt = canAdd ? `<div class="row addopt"><input type="text" maxlength="60" placeholder="Missing an answer? Add it" value="${esc(f.newopt || "")}" data-newopt="${m.id}">
+      <button class="ghost" data-addoption="${m.id}">Add</button></div>` : "";
+    h += `<div class="lbl">${f.mode === "buy" ? "Bet on" : "Sell"}</div>${guess}${pickButtons(m, "data-pick", String(f.pick))}${addOpt}
       <div class="row">${chips.map((c) => `<button class="chip ${f.amount === c ? "on" : ""}" data-chip="${c}" data-m="${m.id}" ${c > max + 1e-9 ? "disabled" : ""}>${c} 🍺</button>`).join("")}
       <input type="number" min="0" max="${Math.max(max, 0).toFixed(2)}" step="0.5" inputmode="decimal" value="${f.amount}" data-amtn="${m.id}" ${max <= 0 ? "disabled" : ""}></div>
       <div class="preview" id="pv${m.id}">${previewText(m, f, max)}</div>
@@ -308,7 +311,8 @@ function renderNew() {
     ${(draft.kind === "amount" || draft.kind === "date") ? `<p class="sub">The range gets split into brackets; the first and last are open-ended. People bet on brackets, and Matti resolves with the actual ${draft.kind === "date" ? "date" : "number"}.</p>` : ""}
     ${draft.kind === "multi" ? `<div id="nopts">${draft.options.map((o, i) => `<div class="row"><input type="text" maxlength="60" placeholder="Option ${i + 1}" value="${esc(o)}" data-opt="${i}">
       ${draft.options.length > 2 ? `<button class="ghost" data-delopt="${i}" aria-label="remove">✕</button>` : ""}</div>`).join("")}
-      ${draft.options.length < 10 ? `<button class="toggle" data-addopt="1">＋ Add option</button>` : ""}</div>` : ""}
+      ${draft.options.length < 10 ? `<button class="toggle" data-addopt="1">＋ Add option</button>` : ""}
+      <label class="check"><input type="checkbox" data-exh="1" ${draft.exhaustive ? "checked" : ""}> Exhaustive list: bettors can't add answers</label></div>` : ""}
     <div class="lbl">Hide from (optional)</div>
     <div class="hidefrom">${S.hideable.map((n) => `<button class="chip ${draft.hide.includes(n) ? "on" : ""}" data-hide="${esc(n)}">${draft.hide.includes(n) ? "🤫 " : ""}${esc(n)}</button>`).join("")}</div>
     ${draft.hide.length ? `<p class="sub">${draft.hide.map(esc).join(", ")} won't see this market at all.</p>` : ""}
@@ -410,6 +414,16 @@ app.addEventListener("click", async (ev) => {
     } catch (e) { toast(e.message); t.disabled = false; }
     return;
   }
+  if (d.addoption) {
+    const f = form[d.addoption], label = (f.newopt || "").trim();
+    if (!label) return toast("Type the new answer first");
+    t.disabled = true;
+    try {
+      const r = await api(`/markets/${d.addoption}/options`, { label });
+      f.newopt = ""; f.pick = r.index; toast(`Added “${label}”`); await refresh();
+    } catch (e) { toast(e.message); t.disabled = false; }
+    return;
+  }
   if (d.sugna) {
     const f = form[d.sugna];
     try { const r = await api(`/markets/${d.sugna}/suggest`, { outcome: "NA", note: f.note || "" }); toast(r.sent ? "📨 Suggested cancelling" : "Saved"); }
@@ -456,6 +470,7 @@ app.addEventListener("click", async (ev) => {
     const body = { question: q, details: (draft.d || "").trim(), hide_from: draft.hide, closes_at: draft.c ? new Date(draft.c).getTime() : null };
     if (draft.kind === "multi") {
       body.options = draft.options.map((o) => o.trim()).filter(Boolean);
+      body.exhaustive = !!draft.exhaustive;
       if (body.options.length < 2) return toast("Add at least 2 options");
     } else if (draft.kind === "amount") {
       const lo = parseFloat(draft.lo), hi = parseFloat(draft.hi);
@@ -469,7 +484,7 @@ app.addEventListener("click", async (ev) => {
     t.disabled = true;
     try {
       const r = await api("/markets", body);
-      Object.assign(draft, { q: "", d: "", c: "", kind: "yn", options: ["", "", ""], lo: "", hi: "", unit: "", dlo: "", dhi: "", brackets: "5", hide: [] });
+      Object.assign(draft, { q: "", d: "", c: "", kind: "yn", options: ["", "", ""], lo: "", hi: "", unit: "", dlo: "", dhi: "", brackets: "5", hide: [], exhaustive: false });
       tab = "markets"; openId = r.id; history.replaceState(null, "", `#m${r.id}`);
       await refresh(); scrollToOpen(); toast("Market's open 🍺");
     } catch (e) { toast(e.message); t.disabled = false; }
@@ -491,8 +506,10 @@ app.addEventListener("input", (ev) => {
   if (d.note) { form[d.note].note = t.value; return; }
   if (d.opt) { draft.options[+d.opt] = t.value; return; }
   if (d.sugv) { form[d.sugv]["data-sugv"] = t.value; return; }
+  if (d.newopt) { form[d.newopt].newopt = t.value; return; }
   if (d.resv) { form[d.resv]["data-resv"] = t.value; return; }
   if (d.dr) { draft[d.dr] = t.value; return; }
+  if (d.exh) { draft.exhaustive = t.checked; return; }
   const id = d.amtn;
   if (!id) return;
   const f = form[id], m = market(id);

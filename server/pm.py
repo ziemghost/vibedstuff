@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS pm_markets (
   cuts TEXT,                                 -- amount/date: JSON bracket boundaries (date: epoch ms, UTC midnight)
   unit TEXT NOT NULL DEFAULT '',             -- amount: e.g. "min"
   value REAL,                                -- amount/date: the actual number / epoch ms it resolved at
+  exhaustive INTEGER NOT NULL DEFAULT 0,     -- multiple choice: 1 = bettors can't add options
   q TEXT NOT NULL,                           -- JSON list of LMSR quantities
   status TEXT NOT NULL DEFAULT 'open',      -- open | resolved
   outcome TEXT,                              -- winning index ('0', '1', ...) | 'NA'
@@ -119,7 +120,8 @@ def init(con):
     con.executescript(SCHEMA)
     cols = [r[1] for r in con.execute("PRAGMA table_info(pm_markets)")]
     for col, decl in [("kind", "TEXT NOT NULL DEFAULT 'choice'"), ("cuts", "TEXT"),
-                      ("unit", "TEXT NOT NULL DEFAULT ''"), ("value", "REAL")]:
+                      ("unit", "TEXT NOT NULL DEFAULT ''"), ("value", "REAL"),
+                      ("exhaustive", "INTEGER NOT NULL DEFAULT 0")]:
         if col not in cols:
             con.execute(f"ALTER TABLE pm_markets ADD COLUMN {col} {decl}")
     con.commit()
@@ -172,14 +174,14 @@ def user_by_key(con, key):
 def market_row(con, mid):
     r = con.execute(
         "SELECT id, question, details, creator_id, b, outcomes, q, status, outcome,"
-        " closes_at, created_at, resolved_at, kind, cuts, unit, value FROM pm_markets WHERE id = ?",
+        " closes_at, created_at, resolved_at, kind, cuts, unit, value, exhaustive FROM pm_markets WHERE id = ?",
         (mid,),
     ).fetchone()
     if not r:
         raise HTTPException(404, "no such market")
     keys = ["id", "question", "details", "creator_id", "b", "outcomes", "q",
             "status", "outcome", "closes_at", "created_at", "resolved_at",
-            "kind", "cuts", "unit", "value"]
+            "kind", "cuts", "unit", "value", "exhaustive"]
     m = dict(zip(keys, r))
     m["outcomes"] = json.loads(m["outcomes"])
     m["cuts"] = json.loads(m["cuts"]) if m["cuts"] else None
@@ -203,7 +205,11 @@ def position(con, uid, m):
     r = con.execute(
         "SELECT shares, spent FROM pm_positions WHERE user_id=? AND market_id=?", (uid, m["id"])
     ).fetchone()
-    return (json.loads(r[0]), r[1]) if r else ([0.0] * len(m["outcomes"]), 0.0)
+    n = len(m["outcomes"])
+    if not r:
+        return [0.0] * n, 0.0
+    sh = json.loads(r[0])
+    return sh + [0.0] * (n - len(sh)), r[1]   # options added after this bet
 
 
 def fmt_num(x):
@@ -284,8 +290,9 @@ def market_view(con, m, uid, names):
         if any(x > 1e-9 for x in sh):
             holders.append({"name": names.get(h_uid, "?"), "shares": sh})
     n = len(m["outcomes"])
+    pad = lambda p: p + [0.0] * (n - len(p))   # options added later start at 0
     hist = [[m["created_at"], [1.0 / n] * n]] + [
-        [t, json.loads(p)] for t, p in con.execute(
+        [t, pad(json.loads(p))] for t, p in con.execute(
             "SELECT ts, probs_after FROM pm_trades WHERE market_id=? ORDER BY id", (m["id"],))
     ]
     return {
@@ -294,6 +301,7 @@ def market_view(con, m, uid, names):
         "details": m["details"],
         "creator": names.get(m["creator_id"], "?"),
         "kind": m["kind"], "cuts": m["cuts"], "unit": m["unit"], "value": m["value"],
+        "exhaustive": bool(m["exhaustive"]),
         "hidden_from": sorted(names.get(u, "?") for u in hidden_ids(con, m["id"])),
         "outcomes": m["outcomes"],
         "probs": probs(m["q"], m["b"]),
@@ -405,6 +413,7 @@ class NewMarket(BaseModel):
     brackets: int = Field(default=5, ge=2, le=MAX_OPTIONS)
     unit: str = Field(default="", max_length=20)
     hide_from: list[str] = Field(default_factory=list, max_length=50)  # names who won't see it
+    exhaustive: bool = False         # multiple choice: the options can't be extended
     closes_at: int | None = None
 
 
@@ -449,11 +458,11 @@ def create_market(body: NewMarket, request: Request, x_pm_key: str = Header(None
                 hide.add(r[0])
         cur = con.execute(
             "INSERT INTO pm_markets(question, details, creator_id, b, kind, outcomes, cuts, unit,"
-            " q, closes_at, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            " q, closes_at, created_at, exhaustive) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             (body.question.strip(), body.details.strip(), me["id"], LIQUIDITY_B, body.kind,
              json.dumps(opts, ensure_ascii=False), json.dumps(cuts) if cuts else None,
              body.unit.strip() if body.kind == "amount" else "", json.dumps([0.0] * len(opts)),
-             body.closes_at, now_ms()),
+             body.closes_at, now_ms(), int(body.exhaustive)),
         )
         for uid in hide:
             con.execute("INSERT INTO pm_hidden(market_id, user_id) VALUES(?,?)", (cur.lastrowid, uid))
@@ -522,6 +531,44 @@ def trade(mid: int, body: Trade, request: Request, x_pm_key: str = Header(None))
     return write(go)
 
 
+class NewOption(BaseModel):
+    label: str = Field(min_length=1, max_length=60)
+
+
+@router.post("/markets/{mid}/options")
+def add_option(mid: int, body: NewOption, request: Request, x_pm_key: str = Header(None)):
+    """Bettors can add an answer to a multiple-choice market. The new option is
+    priced like the current least likely one; the other prices shrink to make room
+    (the house pays for it: worst-case loss grows from b·ln N to b·ln(N+1))."""
+    enforce_origin(request)
+    label = body.label.strip()
+
+    def go(con):
+        me = user_by_key(con, x_pm_key)
+        m = visible_market(con, mid, me["id"])
+        if m["kind"] != "choice" or m["outcomes"] == ["Yes", "No"]:
+            raise HTTPException(400, "only multiple-choice markets take new options")
+        if m["exhaustive"]:
+            raise HTTPException(400, "this market's options are fixed")
+        if m["status"] != "open" or (m["closes_at"] and now_ms() > m["closes_at"]):
+            raise HTTPException(400, "trading is closed")
+        if not label:
+            raise HTTPException(400, "empty option")
+        if len(m["outcomes"]) >= MAX_OPTIONS:
+            raise HTTPException(400, f"max {MAX_OPTIONS} options")
+        if label.lower() in (o.lower() for o in m["outcomes"]):
+            raise HTTPException(400, "that option already exists")
+        q = m["q"] + [min(m["q"])]
+        outs = m["outcomes"] + [label]
+        con.execute("UPDATE pm_markets SET outcomes=?, q=? WHERE id=?",
+                    (json.dumps(outs, ensure_ascii=False), json.dumps(q), mid))
+        return me["name"], m["question"], len(outs) - 1
+
+    who, question, idx = write(go)
+    tg(f"🍺 {who} added option “{label}” to market #{mid}: {question}\n{PAGE_URL}#m{mid}")
+    return {"index": idx}
+
+
 class Suggest(BaseModel):
     outcome: str = Field(default="", max_length=4)   # option index as text, or "NA"
     value: float | None = None                         # amount markets: the number
@@ -584,7 +631,8 @@ def resolve(mid: int, body: Resolve, request: Request, x_pm_key: str = Header(No
         for uid, sh, spent in con.execute(
             "SELECT user_id, shares, spent FROM pm_positions WHERE market_id=?", (mid,)
         ).fetchall():
-            pay = spent if o == "NA" else json.loads(sh)[int(o)]
+            sh = json.loads(sh)
+            pay = spent if o == "NA" else (sh[int(o)] if int(o) < len(sh) else 0.0)
             if abs(pay) > 1e-12:
                 con.execute("UPDATE pm_users SET balance = balance + ? WHERE id=?", (pay, uid))
                 paid += 1
