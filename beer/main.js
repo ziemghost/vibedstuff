@@ -317,7 +317,7 @@ function renderNew() {
     <div class="hidefrom">${S.hideable.map((n) => `<button class="chip ${draft.hide.includes(n) ? "on" : ""}" data-hide="${esc(n)}">${draft.hide.includes(n) ? "🤫 " : ""}${esc(n)}</button>`).join("")}</div>
     ${draft.hide.length ? `<p class="sub">${draft.hide.map(esc).join(", ")} won't see this market at all.</p>` : ""}
     <div class="lbl">Details / how it resolves (optional)</div>
-    <textarea id="nd" maxlength="2000" placeholder="On time = within 5 min of the agreed time.">${esc(draft.d || "")}</textarea>
+    <textarea id="nd" maxlength="2000" placeholder="Green means anything with a green shade, lime included.">${esc(draft.d || "")}</textarea>
     <div class="lbl">Betting closes (optional)</div>
     <input type="datetime-local" id="nc" value="${esc(draft.c || "")}">
     <button class="go" id="create" style="margin-top:16px">Create market</button>
