@@ -66,6 +66,15 @@ def init_db():
         "  clicked_at TEXT NOT NULL"
         ")"
     )
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS checklist ("
+        "  name TEXT NOT NULL,"
+        "  item TEXT NOT NULL,"
+        "  checked INTEGER NOT NULL,"
+        "  updated_at TEXT NOT NULL DEFAULT (datetime('now')),"
+        "  PRIMARY KEY (name, item)"
+        ")"
+    )
     con.commit()
     pm.init(con)
     con.close()
@@ -214,3 +223,57 @@ def nikolas_log(body: LateLog, request: Request):
             raise HTTPException(status_code=507, detail="storage limit reached")
         raise
     return {"logged_late_ms": late, **stats}
+
+
+# ── Shared checklist ──────────────────────────────────────────────────────
+# Synced tick state for small shared lists (e.g. shopping). Items are set one
+# at a time so two phones ticking at once don't overwrite each other.
+
+class CheckSet(BaseModel):
+    item: str
+    checked: bool
+
+
+def _write(fn):
+    try:
+        with _lock:
+            con = connect()
+            fn(con)
+            con.commit()
+            con.close()
+    except sqlite3.OperationalError as e:
+        if "full" in str(e).lower() or "max_page_count" in str(e).lower():
+            raise HTTPException(status_code=507, detail="storage limit reached")
+        raise
+
+
+@app.get("/api/checklist/{name}")
+def checklist_get(name: str, request: Request):
+    enforce_origin(request)
+    valid_name(name)
+    with _lock:
+        con = connect()
+        rows = con.execute("SELECT item, checked FROM checklist WHERE name = ?", (name,)).fetchall()
+        con.close()
+    return {"name": name, "checked": {i: bool(c) for i, c in rows}}
+
+
+@app.post("/api/checklist/{name}/set")
+def checklist_set(name: str, body: CheckSet, request: Request):
+    enforce_origin(request)
+    valid_name(name)
+    valid_name(body.item)
+    _write(lambda con: con.execute(
+        "INSERT INTO checklist(name, item, checked) VALUES(?, ?, ?) "
+        "ON CONFLICT(name, item) DO UPDATE SET checked = excluded.checked, updated_at = datetime('now')",
+        (name, body.item, int(body.checked)),
+    ))
+    return {"ok": True}
+
+
+@app.post("/api/checklist/{name}/clear")
+def checklist_clear(name: str, request: Request):
+    enforce_origin(request)
+    valid_name(name)
+    _write(lambda con: con.execute("DELETE FROM checklist WHERE name = ?", (name,)))
+    return {"ok": True}

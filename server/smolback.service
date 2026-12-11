@@ -8,7 +8,7 @@ User=smolback
 Group=smolback
 WorkingDirectory=/opt/smolback
 Environment=SMOLBACK_DB=/opt/smolback/data/smol.db
-Environment=SMOLBACK_ORIGINS=https://ziemghost.github.io
+Environment=SMOLBACK_ORIGINS=https://ziemghost.github.io,https://dl.46-62-200-155.sslip.io
 # PM_TG_TOKEN / PM_TG_CHAT for beer-market notifications (kept out of the repo)
 EnvironmentFile=-/etc/smolback/pm.env
 ExecStart=/opt/smolback/venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000
