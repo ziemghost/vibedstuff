@@ -1,5 +1,5 @@
 import "@/styles/theme.css";
-import { PAIRS, UNITS, voiceUnit } from "./data.js";
+import { PAIRS, QUALITIES, UNITS } from "./data.js";
 
 const API = "https://46-62-200-155.sslip.io/api/practice/log";
 const MAX_MS = 6 * 3600 * 1000;
@@ -12,11 +12,18 @@ const save = (key, value) => {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode */ }
 };
 
-// startedAt is a wall-clock time, so a locked phone or a reload keeps counting.
+// The timer runs from the moment the page opens. startedAt is a wall-clock time,
+// so a locked phone or a quick reload keeps counting; after an hour away it is a
+// new session and starts from unit 1.
+const AWAY_MS = 3600 * 1000;
+const fresh = (pairId) => ({ pair: pairId, unit: 0, startedAt: Date.now(), seenAt: Date.now(), times: [] });
 let state = load("251.state", null);
-if (!state || !PAIRS.some((p) => p.id === state.pair)) state = { pair: PAIRS[0].id, unit: 0, startedAt: null, times: [] };
+const known = (id) => PAIRS.some((p) => p.id === id);
 const asked = new URLSearchParams(location.search).get("k");
-if (!state.startedAt && !state.times.length && PAIRS.some((p) => p.id === asked)) state.pair = asked;
+const stale = () => !(Date.now() - state.seenAt < AWAY_MS);
+if (!state || !known(state.pair) || !state.startedAt || state.unit >= UNITS.length || stale() || (known(asked) && asked !== state.pair)) {
+  state = fresh(known(asked) ? asked : known(state?.pair) ? state.pair : PAIRS[0].id);
+}
 
 let queue = load("251.queue", []);   // finished units not yet confirmed by the server
 let sending = false;
@@ -28,53 +35,36 @@ const fmt = (ms) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
-// C3 to B4 covers every voicing here.
-function keyboard(notes) {
-  const LOW = 48, WHITE = [0, 2, 4, 5, 7, 9, 11];
-  let white = "", black = "", x = 0;
-  for (let n = LOW; n < LOW + 24; n++) {
-    const on = notes.includes(n);
-    if (WHITE.includes(n % 12)) {
-      white += `<rect x="${x}" y="0" width="10" height="36" fill="${on ? "#e8590c" : "#f2f4f7"}" stroke="#14161a" stroke-width=".8"/>`;
-      x += 10;
-    } else {
-      black += `<rect x="${x - 3}" y="0" width="6" height="22" fill="${on ? "#e8590c" : "#14161a"}" stroke="#14161a" stroke-width=".8"/>`;
-    }
-  }
-  return `<svg viewBox="0 0 ${x} 36" aria-hidden="true">${white}${black}</svg>`;
+// Shapes are always shown in the word "shape", so shape A never reads as the chord A.
+function block(title, from, shapes) {
+  const cells = [0, 1, 2].map((k) => {
+    const i = from + k, q = QUALITIES[i];
+    return `<div><div class="root">${pair().roots[i]}</div>
+      <div class="quality ${/^\d/.test(q) ? "q" + q : q}">${q}</div>
+      <div class="shape">shape ${shapes[i]}</div></div>`;
+  }).join("");
+  return `<section><h2>${title}</h2><div class="chords">${cells}</div></section>`;
 }
 
 function render() {
   save("251.state", state);
-  const running = !!state.startedAt;
-  $("tabs").innerHTML = PAIRS.map((p) =>
-    `<button data-id="${p.id}" class="${p.id === state.pair ? "active" : ""}" ${running ? "disabled" : ""}>${p.label}</button>`).join("");
-  $("cancel").hidden = !running;
-
+  $("keys").innerHTML = PAIRS.map((p) =>
+    `<button data-id="${p.id}" class="${p.id === state.pair ? "active" : ""}">${p.minor} → ${p.major}</button>`).join("");
+  $("restart").hidden = finished();
   if (finished()) {
-    $("unit").textContent = "Done";
-    $("shapes").textContent = "";
-    $("chords").innerHTML = "";
-    $("timer").textContent = state.times.map((t, i) => `${UNITS[i]} ${fmt(t)}`).join("  ·  ");
-    $("main").textContent = "Go again";
-    return;
+    $("unit").innerHTML = `<div class="times">${state.times.map((t, i) => `<div>${UNITS[i]} ${fmt(t)}</div>`).join("")}</div>`;
+  } else {
+    const shapes = UNITS[state.unit];
+    $("unit").innerHTML = block(`Minor 251 in ${pair().minor}`, 0, shapes) + block(`Major 251 in ${pair().major}`, 3, shapes);
   }
-  const shapes = UNITS[state.unit];
-  $("unit").textContent = `Unit ${state.unit + 1} of ${UNITS.length}`;
-  $("shapes").textContent = shapes;
-  const voiced = voiceUnit(pair(), shapes);
-  $("chords").innerHTML = pair().chords.map((c, i) => {
-    const notes = c[shapes[i]];
-    return `<div class="chord"><div><span class="name">${c.name}</span><span class="shape">${shapes[i]}</span></div>
-      <div class="notes">${notes}</div>${keyboard(voiced[i])}</div>`;
-  }).join("");
-  $("main").textContent = !running ? "Start"
-    : state.unit + 1 < UNITS.length ? "Done, next unit" : "Done, finish";
   tick();
 }
 
 function tick() {
-  if (!finished()) $("timer").textContent = fmt(state.startedAt ? Date.now() - state.startedAt : 0);
+  if (!document.hidden) { state.seenAt = Date.now(); save("251.state", state); }
+  const last = state.unit + 1 >= UNITS.length;
+  $("main").textContent = finished() ? "Go again"
+    : `${fmt(Date.now() - state.startedAt)}  ·  ${last ? "Finish" : "Next unit"}`;
 }
 
 const newId = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -96,7 +86,7 @@ async function flush() {
       $("status").textContent = r.ok ? "Time saved" : `Server refused that time (HTTP ${r.status})`;
     }
   } catch {
-    $("status").textContent = "Couldn't reach the server. The time is kept on this phone and will be sent later.";
+    $("status").textContent = "Offline, will save later";
   } finally {
     sending = false;
   }
@@ -105,10 +95,7 @@ async function flush() {
 $("main").addEventListener("click", () => {
   const now = Date.now();
   if (finished()) {
-    state = { ...state, unit: 0, startedAt: null, times: [] };
-    $("status").textContent = "";
-  } else if (!state.startedAt) {
-    state.startedAt = now;
+    state = fresh(state.pair);
     $("status").textContent = "";
   } else {
     const ms = now - state.startedAt;
@@ -122,33 +109,33 @@ $("main").addEventListener("click", () => {
     }
     state.times.push(ms);
     state.unit += 1;
-    state.startedAt = finished() ? null : now;   // the next unit starts straight away
+    state.startedAt = now;   // the next unit starts straight away
     flush();
   }
   render();
 });
 
-$("cancel").addEventListener("click", () => {
-  state.startedAt = null;
-  $("status").textContent = "Cancelled, nothing saved for this unit.";
-  render();
-});
-
-$("tabs").addEventListener("click", (e) => {
-  const id = e.target.dataset?.id;
-  if (!id || state.startedAt) return;
-  state = { pair: id, unit: 0, startedAt: null, times: [] };
+$("restart").addEventListener("click", () => {
+  state.startedAt = Date.now();
   $("status").textContent = "";
   render();
 });
 
-$("hide").checked = load("251.hide", false);
-const applyHide = () => $("chords").classList.toggle("hide-notes", $("hide").checked);
-$("hide").addEventListener("change", () => { save("251.hide", $("hide").checked); applyHide(); });
+$("keys").addEventListener("click", (e) => {
+  const id = e.target.dataset?.id;
+  if (!id || id === state.pair) return;
+  state = fresh(id);
+  $("status").textContent = "";
+  render();
+});
 
-applyHide();
 render();
 flush();
 setInterval(tick, 500);
 window.addEventListener("online", flush);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { tick(); flush(); } });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  if (stale()) state = fresh(state.pair);
+  render();
+  flush();
+});

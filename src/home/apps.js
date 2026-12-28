@@ -3,7 +3,7 @@
 export const apps = [
   { slug: "chord-trainer", title: "Maj7 / m7 Chord Cycle Trainer" },
   { slug: "rootless-voicings", title: "Rootless Voicings — F Major" },
-  { slug: "251", title: "251s: Minor into Major" },
+  { slug: "251", title: "251s" },
   { slug: "counter", title: "Visit Counter (stateful POC)" },
   { slug: "skarb", title: "For My Skarb 💛" },
   { slug: "nikolas", title: "Is Nikolas Late? ⏱️" },
