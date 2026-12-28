@@ -1,5 +1,5 @@
 import "@/styles/theme.css";
-import { PAIRS, QUALITIES, UNITS } from "./data.js";
+import { PAIRS, QUALITIES, UNITS, voiceUnit } from "./data.js";
 
 const API = "https://46-62-200-155.sslip.io/api/practice/log";
 const MAX_MS = 6 * 3600 * 1000;
@@ -35,13 +35,30 @@ const fmt = (ms) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
+// Every keyboard in a unit covers the same range, so hand movement is visible.
+const isWhite = (n) => [0, 2, 4, 5, 7, 9, 11].includes(n % 12);
+function keyboard(notes, low, high) {
+  let white = "", black = "", x = 0;
+  for (let n = low; n <= high; n++) {
+    const on = notes.includes(n) ? " on" : "";
+    if (isWhite(n)) { white += `<rect class="w${on}" x="${x}" width="10" height="46"/>`; x += 10; }
+    else black += `<rect class="b${on}" x="${x - 3.2}" width="6.4" height="28"/>`;
+  }
+  return `<svg viewBox="-.5 -.5 ${x + 1} 47" role="img" aria-label="Keys to play">${white}${black}</svg>`;
+}
+
 // Shapes are always shown in the word "shape", so shape A never reads as the chord A.
 function block(title, from, shapes) {
+  const voiced = voiceUnit(pair(), shapes), all = voiced.flat();
+  let low = Math.min(...all), high = Math.max(...all);
+  while (!isWhite(low)) low--;
+  while (!isWhite(high)) high++;
   const cells = [0, 1, 2].map((k) => {
     const i = from + k, q = QUALITIES[i];
-    return `<div><div class="root">${pair().roots[i]}</div>
-      <div class="quality ${/^\d/.test(q) ? "q" + q : q}">${q}</div>
-      <div class="shape">shape ${shapes[i]}</div></div>`;
+    const colour = /^\d/.test(q) ? "q" + q : q;
+    return `<div class="${colour}"><div class="root">${pair().roots[i]}</div>
+      <div class="quality">${q}</div>
+      <div class="shape">shape ${shapes[i]}</div>${keyboard(voiced[i], low, high)}</div>`;
   }).join("");
   return `<section><h2>${title}</h2><div class="chords">${cells}</div></section>`;
 }

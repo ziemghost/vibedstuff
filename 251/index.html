@@ -11,8 +11,10 @@
     #keys button.active { color: var(--fg); border-bottom: 2px solid var(--fg); }
     #unit { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 44px; }
     h2 { margin: 0 0 14px; font-size: 24px; font-weight: 600; }
-    .chords { display: grid; grid-template-columns: repeat(3, 1fr); }
-    .root { font-size: 52px; font-weight: 700; line-height: 1; }
+    .chords { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .chords svg { display: block; width: 100%; margin-top: 10px; }
+    rect { stroke: #14161a; stroke-width: .8; } .w { fill: #e9ecef; } .b { fill: #14161a; } rect.on { fill: #e8590c; }
+    .root { color: var(--fg); font-size: 52px; font-weight: 700; line-height: 1; }
     .quality { font-size: 27px; font-weight: 600; margin-top: 6px; }
     .shape { font-size: 16px; color: var(--muted); margin-top: 10px; }
     .m7b5 { color: #ff8787; } .q7alt { color: #ffa94d; } .m7 { color: #74c0fc; }
