@@ -18,6 +18,8 @@ box, not on GitHub Pages.
 | GET  | `/api/health` | `{"ok": true}` |
 | GET  | `/api/counter/{name}` | current value |
 | POST | `/api/counter/{name}/add_one` | increment, returns new value |
+| POST | `/api/practice/log` | one finished practice unit `{id, unit, started_ms, ended_ms}` |
+| GET  | `/api/practice/log` | recent units, only from the box itself |
 
 `{name}` must match `^[A-Za-z0-9_-]{1,64}$`.
 

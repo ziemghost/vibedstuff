@@ -75,6 +75,15 @@ def init_db():
         "  PRIMARY KEY (name, item)"
         ")"
     )
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS practice_log ("
+        "  id TEXT PRIMARY KEY,"
+        "  unit TEXT NOT NULL,"
+        "  started_ms INTEGER NOT NULL,"
+        "  ended_ms INTEGER NOT NULL,"
+        "  created_at TEXT NOT NULL DEFAULT (datetime('now'))"
+        ")"
+    )
     con.commit()
     pm.init(con)
     con.close()
@@ -277,3 +286,63 @@ def checklist_clear(name: str, request: Request):
     valid_name(name)
     _write(lambda con: con.execute("DELETE FROM checklist WHERE name = ?", (name,)))
     return {"ok": True}
+
+
+# ── Practice timer ────────────────────────────────────────────────────────
+# One row per finished practice unit (251/ page). Bounded: rows older than two
+# years go, and only the newest 5000 are kept.
+
+PRACTICE_MAX_MS = 6 * 60 * 60 * 1000
+PRACTICE_KEEP = 5000
+
+
+class PracticeLog(BaseModel):
+    id: str
+    unit: str
+    started_ms: int
+    ended_ms: int
+
+
+@app.post("/api/practice/log")
+def practice_log(body: PracticeLog, request: Request):
+    enforce_origin(request)
+    valid_name(body.id)
+    valid_name(body.unit)
+    _valid_ts(body.started_ms)
+    _valid_ts(body.ended_ms)
+    if not 1000 <= body.ended_ms - body.started_ms <= PRACTICE_MAX_MS:
+        raise HTTPException(status_code=400, detail="duration must be 1 s to 6 h")
+
+    def write(con):
+        # The page retries until it hears back, so a repeated id is not an error.
+        con.execute(
+            "INSERT OR IGNORE INTO practice_log(id, unit, started_ms, ended_ms) VALUES(?, ?, ?, ?)",
+            (body.id, body.unit, body.started_ms, body.ended_ms),
+        )
+        con.execute("DELETE FROM practice_log WHERE created_at < datetime('now', '-2 years')")
+        con.execute(
+            "DELETE FROM practice_log WHERE rowid NOT IN "
+            "(SELECT rowid FROM practice_log ORDER BY rowid DESC LIMIT ?)",
+            (PRACTICE_KEEP,),
+        )
+
+    _write(write)
+    return {"ok": True}
+
+
+@app.get("/api/practice/log")
+def practice_recent(request: Request, limit: int = 100):
+    # Only readable on the box itself: Caddy adds X-Forwarded-For to everything
+    # that comes from outside.
+    if request.headers.get("x-forwarded-for") is not None:
+        raise HTTPException(status_code=404, detail="Not Found")
+    with _lock:
+        con = connect()
+        rows = con.execute(
+            "SELECT unit, started_ms, ended_ms FROM practice_log ORDER BY started_ms DESC LIMIT ?",
+            (max(1, min(limit, PRACTICE_KEEP)),),
+        ).fetchall()
+        con.close()
+    return [
+        {"unit": u, "started_ms": a, "seconds": round((b - a) / 1000)} for u, a, b in rows
+    ]

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>251s: minor into major</title>
+  <style>
+    .page { gap: 16px; padding: 18px 12px; }
+    .card { width: 100%; max-width: 640px; padding: 18px 14px; }
+    .unit { color: var(--muted); font-size: 14px; }
+    .shapes { font-size: 30px; font-weight: 700; letter-spacing: .14em; }
+    .timer { font-size: 22px; font-variant-numeric: tabular-nums; }
+    .chords { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 100%; }
+    .chord { background: var(--control); border-radius: 10px; padding: 10px 6px 8px; text-align: center; min-width: 0; }
+    .chord .name { font-weight: 600; font-size: 16px; }
+    .chord .shape { color: var(--accent); font-weight: 700; margin-left: 4px; }
+    .chord .notes { font-size: 14px; margin: 4px 0 6px; }
+    .chord svg { width: 100%; height: auto; display: block; }
+    .hide-notes .notes, .hide-notes svg { visibility: hidden; }
+    .main { background: var(--accent); border-color: var(--accent); color: #fff; font-size: 18px; padding: 14px 26px; }
+    .main:hover { background: #f06a1f; }
+    .plain { background: none; border: 0; color: var(--muted); font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; padding: 8px; }
+    .status { color: var(--muted); font-size: 13px; min-height: 18px; text-align: center; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <div class="tabs" id="tabs"></div>
+    <div class="card">
+      <div class="unit" id="unit"></div>
+      <div class="shapes" id="shapes"></div>
+      <div class="chords" id="chords"></div>
+      <div class="timer" id="timer">0:00</div>
+      <button class="btn main" id="main"></button>
+      <button class="plain" id="cancel" hidden>Cancel without saving</button>
+      <div class="status" id="status" role="status"></div>
+    </div>
+    <label class="switch">
+      <input type="checkbox" id="hide" />
+      <span class="track"><span class="thumb"></span></span>
+      <span>Hide the notes</span>
+    </label>
+    <p class="hint">A starts on the 3rd, B on the 7th. The m7b5 uses the root instead of the 9.</p>
+  </main>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
