@@ -56,8 +56,7 @@ function block(title, from, shapes) {
   const cells = [0, 1, 2].map((k) => {
     const i = from + k, q = QUALITIES[i];
     const colour = /^\d/.test(q) ? "q" + q : q;
-    return `<div class="${colour}"><div class="root">${pair().roots[i]}</div>
-      <div class="quality">${q}</div>
+    return `<div class="${colour}"><div class="chord"><span class="root">${pair().roots[i]}</span><span class="quality">${q}</span></div>
       <div class="shape">shape ${shapes[i]}</div>${keyboard(voiced[i], low, high)}</div>`;
   }).join("");
   return `<section><h2>${title}</h2><div class="chords">${cells}</div></section>`;

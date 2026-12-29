@@ -14,8 +14,9 @@
     .chords { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
     .chords svg { display: block; width: 100%; margin-top: 10px; }
     rect { stroke: #14161a; stroke-width: .8; } .w { fill: #e9ecef; } .b { fill: #14161a; } rect.on { fill: #e8590c; }
-    .root { color: var(--fg); font-size: 52px; font-weight: 700; line-height: 1; }
-    .quality { font-size: 27px; font-weight: 600; margin-top: 6px; }
+    .chord { font-size: clamp(30px, 10vw, 52px); font-weight: 700; line-height: 1; white-space: nowrap; }
+    .root { color: var(--fg); }
+    .quality { font-size: .55em; font-weight: 600; margin-left: .06em; }
     .shape { font-size: 16px; color: var(--muted); margin-top: 10px; }
     .m7b5 { color: #ff8787; } .q7alt { color: #ffa94d; } .m7 { color: #74c0fc; }
     .q7 { color: #ffe066; } .maj7 { color: #8ce99a; }
