@@ -1,6 +1,6 @@
 import "@/styles/theme.css";
 import { PAIRS as ALL, QUALITIES, voiceUnit } from "./data.js";
-import { TABS, UNITS } from "./today.js";
+import { RECALL, TABS, UNITS } from "./today.js";
 
 const PAIRS = TABS.map((id) => ALL.find((p) => p.id === id));
 
@@ -53,6 +53,7 @@ function keyboard(notes, low, high) {
 }
 
 // Shapes are always shown in the word "shape", so shape A never reads as the chord A.
+// A pair that has been shown before only gives away the keys of the first chord; the rest is recall.
 function block(title, from, shapes) {
   const voiced = voiceUnit(pair(), shapes), all = voiced.flat();
   let low = Math.min(...all), high = Math.max(...all);
@@ -62,7 +63,7 @@ function block(title, from, shapes) {
     const i = from + k, q = QUALITIES[i];
     const colour = /^\d/.test(q) ? "q" + q : q;
     return `<div class="${colour}"><div class="chord"><span class="root">${pair().roots[i]}</span><span class="quality">${q}</span></div>
-      <div class="shape">shape ${shapes[i]}</div>${keyboard(voiced[i], low, high)}</div>`;
+      <div class="shape">shape ${shapes[i]}</div>${i === 0 || !RECALL.includes(state.pair) ? keyboard(voiced[i], low, high) : ""}</div>`;
   }).join("");
   return `<section><h2>${title}</h2><div class="chords">${cells}</div></section>`;
 }
