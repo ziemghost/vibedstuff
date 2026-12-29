@@ -1,6 +1,8 @@
 import "@/styles/theme.css";
-import { PAIRS, QUALITIES, voiceUnit } from "./data.js";
-import { PAIR, UNITS } from "./today.js";
+import { PAIRS as ALL, QUALITIES, voiceUnit } from "./data.js";
+import { TABS, UNITS } from "./today.js";
+
+const PAIRS = TABS.map((id) => ALL.find((p) => p.id === id));
 
 const API = "https://46-62-200-155.sslip.io/api/practice/log";
 const MAX_MS = 6 * 3600 * 1000;
@@ -23,7 +25,7 @@ const known = (id) => PAIRS.some((p) => p.id === id);
 const asked = new URLSearchParams(location.search).get("k");
 const stale = () => !(Date.now() - state.seenAt < AWAY_MS);
 if (!state || !known(state.pair) || !state.startedAt || state.unit >= UNITS.length || stale() || (known(asked) && asked !== state.pair)) {
-  state = fresh(known(asked) ? asked : PAIR);
+  state = fresh(known(asked) ? asked : TABS[0]);
 }
 // ?k= only picks the tab on arrival; left in the URL, a reload would jump back to it.
 if (asked) history.replaceState(null, "", location.pathname);

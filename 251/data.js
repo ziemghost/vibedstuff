@@ -1,12 +1,24 @@
-// A minor ii-V-i whose last chord turns into the ii of the major ii-V-I.
+// A minor ii-V-i whose last chord turns into the ii of the major ii-V-I, in all 12 keys.
+// Which of them show up on a given day is set in today.js.
+const pair = (id, minor, major, roots) => ({ id, minor, major, roots: roots.split(" ") });
 export const PAIRS = [
-  { id: "gm-f", minor: "Gm", major: "F", roots: ["A", "D", "G", "G", "C", "F"] },
-  { id: "cm-bb", minor: "Cm", major: "Bb", roots: ["D", "G", "C", "C", "F", "Bb"] },
+  pair("gm-f", "Gm", "F", "A D G G C F"),
+  pair("cm-bb", "Cm", "Bb", "D G C C F Bb"),
+  pair("fm-eb", "Fm", "Eb", "G C F F Bb Eb"),
+  pair("bbm-ab", "Bbm", "Ab", "C F Bb Bb Eb Ab"),
+  pair("ebm-db", "Ebm", "Db", "F Bb Eb Eb Ab Db"),
+  pair("abm-gb", "Abm", "Gb", "Bb Eb Ab Ab Db Gb"),
+  pair("csm-b", "C#m", "B", "D# G# C# C# F# B"),
+  pair("fsm-e", "F#m", "E", "G# C# F# F# B E"),
+  pair("bm-a", "Bm", "A", "C# F# B B E A"),
+  pair("em-d", "Em", "D", "F# B E E A D"),
+  pair("am-g", "Am", "G", "B E A A D G"),
+  pair("dm-c", "Dm", "C", "E A D D G C"),
 ];
 
 export const QUALITIES = ["m7b5", "7alt", "m7", "m7", "7", "maj7"];
 
-const PC = { C: 0, D: 2, F: 5, G: 7, A: 9, Bb: 10 };
+const PC = { C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, Bb: 10, B: 11 };
 // Semitones above the root, bottom to top. The m7b5 takes the root for the 9.
 export const FORMULA = {
   m7b5: { A: [3, 6, 10, 0], B: [10, 0, 3, 6] },

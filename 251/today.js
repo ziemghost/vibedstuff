@@ -1,5 +1,4 @@
-// Today's practice: tapping Next goes through the units, each played once.
-// Nothing on the page but what to play. This is the file to edit for a new day.
-// A unit = one rootless LH shape per chord (A from the 3rd, B from the 7th).
-export const PAIR = "gm-f";
+// Today, written by publish.sh
+// Tabs in order (ids from data.js), then the units played once in each tab.
+export const TABS = ["gm-f", "cm-bb"];
 export const UNITS = ["ABAABA", "BABBAB"];
