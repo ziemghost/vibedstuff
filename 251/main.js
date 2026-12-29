@@ -31,7 +31,7 @@ let sending = false;
 
 const pair = () => PAIRS.find((p) => p.id === state.pair);
 // The name a step's time is logged under.
-const label = (step) => step.shapes + (step.tag ? "_" + step.tag : "");
+const label = (step) => step.shapes + (step.rh ? "_rh" : "");
 const finished = () => state.unit >= STEPS.length;
 const fmt = (ms) => {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -72,11 +72,10 @@ function render() {
     `<button data-id="${p.id}" class="${p.id === state.pair ? "active" : ""}">${p.minor} → ${p.major}</button>`).join("");
   $("restart").hidden = finished();
   if (finished()) {
-    $("unit").innerHTML = `<div class="times">${state.times.map((t, i) => `<div>Step ${i + 1}: ${fmt(t)}</div>`).join("")}</div>`;
+    $("unit").innerHTML = `<div class="times">${state.times.map((t, i) => `<div>${i + 1}: ${fmt(t)}</div>`).join("")}</div>`;
   } else {
     const step = STEPS[state.unit];
-    $("unit").innerHTML = `<div class="step"><b>Step ${state.unit + 1} of ${STEPS.length}</b>
-      <p>${step.text}</p></div>`
+    $("unit").innerHTML = `<div class="step">${state.unit + 1} / ${STEPS.length}</div>`
       + block(`Minor 251 in ${pair().minor}`, 0, step) + block(`Major 251 in ${pair().major}`, 3, step);
   }
   tick();
@@ -86,7 +85,7 @@ function tick() {
   if (!document.hidden) { state.seenAt = Date.now(); save("251.state", state); }
   const last = state.unit + 1 >= STEPS.length;
   $("main").textContent = finished() ? "Go again"
-    : `${fmt(Date.now() - state.startedAt)}  ·  ${last ? "Finish day" : "Next"}`;
+    : `${fmt(Date.now() - state.startedAt)}  ·  ${last ? "Finish" : "Next"}`;
 }
 
 const newId = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
