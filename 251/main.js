@@ -34,6 +34,7 @@ let queue = load("251.queue", []);   // finished units not yet confirmed by the 
 let sending = false;
 
 const pair = () => PAIRS.find((p) => p.id === state.pair);
+const isLast = () => state.pair === PAIRS.at(-1).id && state.unit === UNITS.length - 1;
 const fmt = (ms) => {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -76,8 +77,10 @@ function render() {
 }
 
 function tick() {
+  $("main").disabled = $("restart").hidden = !!state.done;
+  if (state.done) { $("main").textContent = "Done"; return; }
   if (!document.hidden) { state.seenAt = Date.now(); save("251.state", state); }
-  $("main").textContent = `${fmt(Date.now() - state.startedAt)}  ·  Next unit`;
+  $("main").textContent = `${fmt(Date.now() - state.startedAt)}  ·  ${isLast() ? "Finish" : "Next unit"}`;
 }
 
 const newId = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -115,13 +118,17 @@ $("main").addEventListener("click", () => {
   } else {
     $("status").textContent = "Not saved: under a second or over 6 hours.";
   }
-  // The next unit starts straight away. After a tab's last unit comes the next tab, and round again.
-  state.unit += 1;
-  if (state.unit >= UNITS.length) {
-    state.unit = 0;
-    state.pair = PAIRS[(PAIRS.indexOf(pair()) + 1) % PAIRS.length].id;
+  // The next unit starts straight away. After a tab's last unit comes the next tab; after the last tab, stop.
+  if (isLast()) {
+    state.done = true;
+  } else {
+    state.unit += 1;
+    if (state.unit >= UNITS.length) {
+      state.unit = 0;
+      state.pair = PAIRS[PAIRS.indexOf(pair()) + 1].id;
+    }
+    state.startedAt = now;
   }
-  state.startedAt = now;
   flush();
   render();
 });
@@ -134,7 +141,7 @@ $("restart").addEventListener("click", () => {
 
 $("keys").addEventListener("click", (e) => {
   const id = e.target.dataset?.id;
-  if (!id || id === state.pair) return;
+  if (!id || (id === state.pair && !state.done)) return;
   state = fresh(id);
   $("status").textContent = "";
   render();
