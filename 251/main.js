@@ -30,8 +30,8 @@ let queue = load("251.queue", []);   // finished units not yet confirmed by the 
 let sending = false;
 
 const pair = () => PAIRS.find((p) => p.id === state.pair);
-// The name a step's time is logged under; a step with a RH line is its own thing.
-const label = (step) => step.shapes + (step.rh ? "_rh" : "");
+// The name a step's time is logged under.
+const label = (step) => step.shapes + (step.tag ? "_" + step.tag : "");
 const finished = () => state.unit >= STEPS.length;
 const fmt = (ms) => {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -76,7 +76,7 @@ function render() {
   } else {
     const step = STEPS[state.unit];
     $("unit").innerHTML = `<div class="step"><b>Step ${state.unit + 1} of ${STEPS.length}</b>
-      <p>${step.text}</p><p>Done: ${step.done}</p></div>`
+      <p>${step.text}</p></div>`
       + block(`Minor 251 in ${pair().minor}`, 0, step) + block(`Major 251 in ${pair().major}`, 3, step);
   }
   tick();
@@ -86,7 +86,7 @@ function tick() {
   if (!document.hidden) { state.seenAt = Date.now(); save("251.state", state); }
   const last = state.unit + 1 >= STEPS.length;
   $("main").textContent = finished() ? "Go again"
-    : `${fmt(Date.now() - state.startedAt)}  ·  ${last ? "Finish" : "Next step"}`;
+    : `${fmt(Date.now() - state.startedAt)}  ·  ${last ? "Finish day" : "Next"}`;
 }
 
 const newId = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
