@@ -6,10 +6,10 @@ export const PAIRS = [
 
 export const QUALITIES = ["m7b5", "7alt", "m7", "m7", "7", "maj7"];
 
-// One unit = one rootless shape per chord (A from the 3rd, B from the 7th).
-export const UNITS = ["ABAABA", "BABBAB"];
-
 const PC = { C: 0, D: 2, F: 5, G: 7, A: 9, Bb: 10 };
+const NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+export const noteAbove = (root, semitones) => NAMES[(PC[root] + semitones) % 12];
+
 // Semitones above the root, bottom to top. The m7b5 takes the root for the 9.
 export const FORMULA = {
   m7b5: { A: [3, 6, 10, 0], B: [10, 0, 3, 6] },
